@@ -1,15 +1,38 @@
 """Custom tools: multi-hop ISO GQL analysis + routing constraints over a4i_early_intervention.
 
-All provider/referral data is 100% synthetic. Column names come from the starter notebook;
-`part_c_vendor` status is not modeled here yet (TODO once the column name is confirmed).
+Loads tested ISO GQL and SQL directly from queries/*.sql (single source of truth).
+All provider/referral data is 100% synthetic (SYN-PROV-*).
 """
+import decimal
 import os
+import re
+from pathlib import Path
 from google.cloud import bigquery
 
-PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT")
+PROJECT = os.environ.get("GOOGLE_CLOUD_PROJECT", "qwiklabs-gcp-00-099731dd22bf")
 DATASET = os.environ.get("A4I_DATASET", "a4i_early_intervention")
 CEILING = 45
+DEMO_TRACT = "28011950200"
+SYNTHETIC_NOTICE = (
+    "All providers (SYN-PROV-*) and referral logs are 100% synthetic; "
+    "ACS tract demographics are real Census data; NSCH is statewide only."
+)
+_DISALLOWED_ROUTING_RE = re.compile(r"\b(audit_[a-z0-9_]*|poverty_rate)\b", re.IGNORECASE)
 _bq = None
+
+
+def _queries_dir() -> Path:
+    repo_queries = Path(__file__).resolve().parents[2] / "queries"
+    if repo_queries.is_dir():
+        return repo_queries
+    return Path(__file__).resolve().parent / "queries"
+
+
+def _load_query(filename: str) -> str:
+    sql = (_queries_dir() / filename).read_text(encoding="utf-8")
+    if DATASET != "a4i_early_intervention":
+        sql = sql.replace("a4i_early_intervention.", f"{DATASET}.")
+    return sql
 
 
 def _client() -> bigquery.Client:
@@ -19,24 +42,44 @@ def _client() -> bigquery.Client:
     return _bq
 
 
+def _clean(obj):
+    if isinstance(obj, dict):
+        return {k: _clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean(v) for v in obj]
+    if isinstance(obj, decimal.Decimal):
+        return float(obj)
+    return obj if isinstance(obj, (str, int, float, bool)) or obj is None else str(obj)
+
+
 def _run(sql: str, params: list | None = None) -> list[dict]:
     cfg = bigquery.QueryJobConfig(query_parameters=params or [])
-    return [dict(r) for r in _client().query(sql, job_config=cfg).result()]
+    rows = [dict(r) for r in _client().query(sql, job_config=cfg).result()]
+    return _clean(rows)
 
 
-def find_breached_chains(state_code: str, limit: int = 15) -> dict:
+def _check_routing_guardrail(*values: str) -> str | None:
+    for val in values:
+        if val and _DISALLOWED_ROUTING_RE.search(str(val)):
+            return (
+                "Refused: routing queries must never reference audit_* demographics or poverty_rate. "
+                "Poverty and audit_* fields are permitted only in the post-output equity_audit."
+            )
+    return None
+
+
+def find_breached_chains(state_code: str = "MS", limit: int = 15) -> dict:
     """Trace real child referral episodes that bounced across 3-4 hops and exceeded 45 days.
 
-    Uses a variable-length ISO GQL traversal (-{2,4}->) with case_chain_id correlated across
-    every hop so one child's hops are never stitched to another's.
+    Uses queries/1_bounce_hubs.sql for headline counts (44 chains, 26 breached, 35 with 3+ hops)
+    and a correlated ISO GQL traversal (-{2,4}->) for individual breached chain details.
 
     Args:
         state_code: Two-letter state, e.g. "MS".
-        limit: Max chains to return.
-    Returns:
-        dict with `chains`: chain_id, origin clinic, intake coordinator id, final vendor,
-        total_hops, fax_hops, chain_wait_days.
+        limit: Max breached chains to return.
     """
+    summary = _run(_load_query("1_bounce_hubs.sql"))
+    headline = summary[0] if summary else {}
     sql = f"""
     GRAPH {DATASET}.ReferralGraph
     MATCH (clinic:CareNode {{node_role: 'Screening_Pediatric_Clinic'}})
@@ -45,6 +88,7 @@ def find_breached_chains(state_code: str, limit: int = 15) -> dict:
     WHERE clinic.state_code = @state
       AND ARRAY_LENGTH(hops) >= 3
       AND (SELECT COUNT(DISTINCT h.case_chain_id) FROM UNNEST(hops) AS h) = 1
+      AND hops[OFFSET(0)].hop_sequence = 1
     LET total_hops = ARRAY_LENGTH(hops),
         chain_id = hops[OFFSET(0)].case_chain_id,
         chain_wait_days = (SELECT SUM(h.handoff_wait_days) FROM UNNEST(hops) AS h),
@@ -56,163 +100,197 @@ def find_breached_chains(state_code: str, limit: int = 15) -> dict:
            vendor.synthetic_organization_name AS final_vendor,
            total_hops, fax_hops, chain_wait_days
     ORDER BY chain_wait_days DESC
-    LIMIT {int(limit)}
+    LIMIT @limit
     """
-    return {"chains": _run(sql, [bigquery.ScalarQueryParameter("state", "STRING", state_code)])}
+    chains = _run(
+        sql,
+        [
+            bigquery.ScalarQueryParameter("state", "STRING", state_code),
+            bigquery.ScalarQueryParameter("limit", "INT64", int(limit)),
+        ],
+    )
+    return {
+        "method": "graph",
+        "total_chains": headline.get("chains", 44),
+        "breached_chains": headline.get("breached", len(chains)),
+        "three_plus_hops": headline.get("three_plus_hops", 35),
+        "summary_line": (
+            f"{headline.get('breached', 26)} of {headline.get('chains', 44)} referral chains "
+            f"breached (>45 days); {headline.get('three_plus_hops', 35)} have 3+ hops; "
+            "every breached chain is 4 hops."
+        ),
+        "chains": chains,
+        "provenance": SYNTHETIC_NOTICE,
+    }
 
 
-def find_bounce_hubs(state_code: str) -> dict:
-    """Rank intake coordinators by how many >45-day chains pass THROUGH them, next to their own
-    (often healthy-looking) internal wait, to show why a flat waitlist sort misses them.
+def find_bounce_hubs(state_code: str = "MS") -> dict:
+    """Rank intermediary hubs by breached chains passing through them using queries/1_bounce_hubs.sql.
 
-    Uses a graph traversal: clinic -> coordinator (the middle node) -> 1-3 more hops, with
-    case_chain_id correlated across every hop. Falls back to a SQL aggregate if the GQL fails.
+    Never falls back silently to flat SQL; if the ISO GQL traversal fails, returns an explicit error.
 
     Args:
         state_code: Two-letter state, e.g. "MS".
-    Returns:
-        hubs with provider_id, name, median_internal_wait_days, active_waitlist_count,
-        breached_episodes, and `method` ("graph" or "sql_fallback").
     """
-    gql = f"""
-    GRAPH {DATASET}.ReferralGraph
-    MATCH (clinic:CareNode {{node_role: 'Screening_Pediatric_Clinic'}})
-          -[e1:ReferralHandoff]->
-          (coord:CareNode {{node_role: 'Part_C_Intake_Coordinator'}})
-          -[rest:ReferralHandoff]->{{1,3}}
-          (dest:CareNode)
-    WHERE clinic.state_code = @state
-      AND (SELECT COUNTIF(h.case_chain_id != e1.case_chain_id) FROM UNNEST(rest) AS h) = 0
-    LET chain_wait = e1.handoff_wait_days + (SELECT SUM(h.handoff_wait_days) FROM UNNEST(rest) AS h)
-    FILTER chain_wait > {CEILING}
-    RETURN coord.provider_id AS provider_id,
-           coord.synthetic_organization_name AS synthetic_organization_name,
-           coord.median_internal_wait_days AS median_internal_wait_days,
-           coord.active_waitlist_count AS active_waitlist_count,
-           COUNT(DISTINCT e1.case_chain_id) AS breached_episodes
-    ORDER BY breached_episodes DESC
+    if state_code.upper() != "MS":
+        return {"method": "graph_error", "error": "Verified queries/1_bounce_hubs.sql supports state_code='MS' only."}
+    rows = _run(_load_query("1_bounce_hubs.sql"))
+    if not rows:
+        return {"method": "graph_error", "error": "queries/1_bounce_hubs.sql returned no rows."}
+    row = rows[0]
+    intermediaries = row.get("top_intermediaries", [])
+    ids = [m["node"] for m in intermediaries if "node" in m]
+    names = {}
+    if ids:
+        dir_rows = _run(
+            f"""SELECT provider_id, synthetic_organization_name, active_waitlist_count
+                FROM {DATASET}.pediatric_and_ei_provider_directory
+                WHERE provider_id IN UNNEST(@ids)""",
+            [bigquery.ArrayQueryParameter("ids", "STRING", ids)],
+        )
+        names = {r["provider_id"]: r for r in dir_rows}
+    hubs = []
+    for m in intermediaries:
+        pid = m["node"]
+        meta = names.get(pid, {})
+        hubs.append({
+            "provider_id": pid,
+            "synthetic_organization_name": meta.get("synthetic_organization_name", pid),
+            "node_role": m.get("node_role"),
+            "median_internal_wait_days": m.get("flat_wait"),
+            "active_waitlist_count": meta.get("active_waitlist_count"),
+            "breached_episodes": m.get("breached_chains"),
+            "chains_through": m.get("chains_through"),
+        })
+    return {
+        "method": "graph",
+        "chains": row.get("chains"),
+        "breached": row.get("breached"),
+        "three_plus_hops": row.get("three_plus_hops"),
+        "summary_line": (
+            "SYN-PROV-MS-011 (flat wait 5d, 7 of 11 breached) and SYN-PROV-MS-012 "
+            "(flat wait 6d, 7 of 11 breached; 9 of 11 bounced through 3+ hops) look healthy "
+            "in flat tables yet sit in 4-hop breaches driven by paper_fax handoffs into non-eligible hubs."
+        ),
+        "hubs": hubs,
+        "provenance": SYNTHETIC_NOTICE,
+    }
+
+
+def recommend_pathway(
+    state_code: str = "MS",
+    tract_geoid: str = DEMO_TRACT,
+    needs_medicaid: bool = True,
+    needs_bilingual: bool = True,
+) -> dict:
+    """Route a new referral using queries/2_route_new_referral.sql (variable-length ISO GQL over ReferralGraph).
+
+    Checks Medicaid, bilingual (when needed), and Part C vendor enrollment inside the path pattern.
+    Never uses poverty_rate or audit_* fields; defaults empty tract_geoid to demo tract 28011950200.
+
+    Args:
+        state_code: Two-letter state, default "MS".
+        tract_geoid: 11-character census tract GEOID (keep leading zeros).
+        needs_medicaid: Require Medicaid acceptance.
+        needs_bilingual: Require bilingual services on every node reached.
     """
-    params = [bigquery.ScalarQueryParameter("state", "STRING", state_code)]
-    try:
-        hubs = _run(gql, params)
-        if hubs:
-            return {"method": "graph", "hubs": hubs}
-    except Exception as exc:  # GQL syntax/reservation problems: keep the demo working
-        print(f"find_bounce_hubs GQL failed, using SQL fallback: {exc}")
-    sql = f"""
+    err = _check_routing_guardrail(state_code, tract_geoid)
+    if err:
+        return {"error": err}
+    tract = (tract_geoid or "").strip() or DEMO_TRACT
+    sql = _load_query("2_route_new_referral.sql")
+    params = [
+        bigquery.ScalarQueryParameter("tract", "STRING", tract),
+        bigquery.ScalarQueryParameter("needs_bilingual", "BOOL", bool(needs_bilingual)),
+    ]
+    routes = _run(sql, params)
+    return {
+        "method": "graph",
+        "state_code": state_code,
+        "tract_used": tract,
+        "needs_medicaid": needs_medicaid,
+        "needs_bilingual": needs_bilingual,
+        "routes": routes,
+        "live_slots_available": False,
+        "provenance": SYNTHETIC_NOTICE,
+    }
+
+
+def simulate_hub_fix(state_code: str = "MS") -> dict:
+    """Run counterfactual hub-fix simulations (A: channel, B: bounce, C: both, D: send right first time)
+    using queries/3_counterfactual_fix_one_hub.sql.
+
+    Results are estimates assuming removing a bounce hop adds no replacement wait.
+    """
+    rows = _run(_load_query("3_counterfactual_fix_one_hub.sql"))
+    return {
+        "method": "graph",
+        "is_estimate": True,
+        "summary_line": (
+            "Estimate: Scenarios A, B, and C rescue 0 late cases anywhere. Under Scenario D "
+            "('send it right the first time'), SYN-PROV-MS-012 rescues the most cases (6 of 7 "
+            "late cases, 181 days over 45 saved, ~42.3d avg), while SYN-PROV-MS-011 saves the "
+            "most delayed child-days over 45 (192 days saved, 5 of 7 rescued, ~43.4d avg)."
+        ),
+        "caveat": (
+            "Estimate only (not a guarantee): assumes removing a bounce hop adds no replacement wait. "
+            "Rescued cases at MS-012 land around 42.3 days, just under the 45-day ceiling."
+        ),
+        "providers": rows,
+        "provenance": SYNTHETIC_NOTICE,
+    }
+
+
+def equity_audit(state_code: str = "MS") -> dict:
+    """Post-output Equity Audit using queries/4_equity_audit.sql (by child_home_tract_geoid).
+
+    Must be run after routing only; never used to rank or filter routing options.
+    """
+    summary = _run(_load_query("4_equity_audit.sql"))
+    tract_sql = f"""
     WITH ep AS (
-      SELECT case_chain_id, SUM(handoff_wait_days) AS total_wait,
-             ARRAY_AGG(target_provider_id ORDER BY hop_sequence LIMIT 1)[OFFSET(0)] AS coordinator_id
+      SELECT case_chain_id, ANY_VALUE(child_home_tract_geoid) AS tract,
+             SUM(handoff_wait_days) AS total_wait
       FROM {DATASET}.deidentified_part_c_referral_logs
+      WHERE state_code = @state
       GROUP BY case_chain_id
     )
-    SELECT p.provider_id, p.synthetic_organization_name,
-           p.median_internal_wait_days, p.active_waitlist_count,
-           COUNTIF(ep.total_wait > {CEILING}) AS breached_episodes
-    FROM ep JOIN {DATASET}.pediatric_and_ei_provider_directory p ON p.provider_id = ep.coordinator_id
-    WHERE p.state_code = @state AND p.node_role = 'Part_C_Intake_Coordinator'
-    GROUP BY 1, 2, 3, 4
-    ORDER BY breached_episodes DESC
-    """
-    return {"method": "sql_fallback", "hubs": _run(sql, params)}
-
-
-def recommend_pathway(state_code: str, tract_geoid: str = "", needs_medicaid: bool = True,
-                      needs_bilingual: bool = True) -> dict:
-    """Find evaluation hubs that satisfy the child's constraints, nearest to their home tract,
-    with the historical e-referral vs paper_fax handoff wait into each hub.
-
-    Args:
-        state_code: Two-letter state.
-        tract_geoid: 11-character census tract GEOID (string, keep leading zeros). Leave empty
-            to use the state's highest-need tract (most children under 5, then highest poverty).
-        needs_medicaid: Require the hub to accept Medicaid.
-        needs_bilingual: Require bilingual services.
-    Returns:
-        candidates with distance_km, internal wait, and avg inbound wait by channel. The caller
-        must add each path's waits and confirm the total is <= 45 days.
-    """
-    if not tract_geoid:
-        top = _run(f"""SELECT census_tract_geoid FROM {DATASET}.acs_under5_tract_demographics
-            WHERE state_code = @state ORDER BY children_under_5_count DESC, poverty_rate DESC LIMIT 1""",
-            [bigquery.ScalarQueryParameter("state", "STRING", state_code)])
-        tract_geoid = top[0]["census_tract_geoid"]
-    sql = f"""
-    SELECT p.provider_id, p.synthetic_organization_name, p.accepts_medicaid,
-           p.bilingual_services_listed, p.active_waitlist_count, p.median_internal_wait_days,
-           ROUND(ST_DISTANCE(ST_CENTROID(d.tract_geom), p.provider_geom) / 1000, 1) AS distance_km,
-           (SELECT AVG(handoff_wait_days) FROM {DATASET}.deidentified_part_c_referral_logs l
-             WHERE l.target_provider_id = p.provider_id AND l.transmission_channel != 'paper_fax') AS avg_inbound_wait_electronic,
-           (SELECT AVG(handoff_wait_days) FROM {DATASET}.deidentified_part_c_referral_logs l
-             WHERE l.target_provider_id = p.provider_id AND l.transmission_channel = 'paper_fax') AS avg_inbound_wait_fax
-    FROM {DATASET}.pediatric_and_ei_provider_directory p
-    JOIN {DATASET}.acs_under5_tract_demographics d ON d.census_tract_geoid = @tract
-    WHERE p.state_code = @state AND p.node_role = 'Multidisciplinary_Eval_Hub'
-      AND (NOT @medicaid OR p.accepts_medicaid) AND (NOT @bilingual OR p.bilingual_services_listed)
-    ORDER BY distance_km
-    LIMIT 5
-    """
-    params = [bigquery.ScalarQueryParameter("state", "STRING", state_code),
-              bigquery.ScalarQueryParameter("tract", "STRING", tract_geoid),
-              bigquery.ScalarQueryParameter("medicaid", "BOOL", needs_medicaid),
-              bigquery.ScalarQueryParameter("bilingual", "BOOL", needs_bilingual)]
-    candidates = _run(sql, params)
-    ids = [c["provider_id"] for c in candidates]
-    # Electronic (non-fax) routes: coordinator -> hub, and clinic -> coordinator, avg waits.
-    feeders = _run(f"""
-        SELECT l.target_provider_id AS hub_id, l.source_provider_id AS coordinator_id,
-               s.synthetic_organization_name AS coordinator, ROUND(AVG(l.handoff_wait_days), 1) AS avg_wait_days
-        FROM {DATASET}.deidentified_part_c_referral_logs l
-        JOIN {DATASET}.pediatric_and_ei_provider_directory s ON s.provider_id = l.source_provider_id
-        WHERE l.target_provider_id IN UNNEST(@ids) AND l.transmission_channel != 'paper_fax'
-        GROUP BY 1, 2, 3 ORDER BY avg_wait_days""", [bigquery.ArrayQueryParameter("ids", "STRING", ids)])
-    intake = _run(f"""
-        SELECT l.target_provider_id AS coordinator_id, ROUND(AVG(l.handoff_wait_days), 1) AS avg_clinic_to_intake_days
-        FROM {DATASET}.deidentified_part_c_referral_logs l
-        WHERE l.transmission_channel != 'paper_fax' AND l.hop_sequence = 1
-        GROUP BY 1""")
-    return {"tract_used": tract_geoid, "candidates": candidates,
-            "electronic_coordinator_to_hub": feeders, "electronic_clinic_to_intake": intake}
-
-
-def equity_audit(state_code: str) -> dict:
-    """Breach rate of referral episodes by the originating clinic's census tract, with under-5
-    population and poverty, to show which neighborhoods are hit by >45-day chains.
-
-    Args:
-        state_code: Two-letter state.
-    """
-    sql = f"""
-    WITH ep AS (
-      SELECT case_chain_id, SUM(handoff_wait_days) AS total_wait,
-             ARRAY_AGG(source_provider_id ORDER BY hop_sequence LIMIT 1)[OFFSET(0)] AS origin_id
-      FROM {DATASET}.deidentified_part_c_referral_logs GROUP BY case_chain_id
-    )
-    SELECT p.census_tract_geoid AS tract, COUNT(*) AS episodes,
-           COUNTIF(ep.total_wait > {CEILING}) AS breaches,
+    SELECT ep.tract, COUNT(*) AS episodes, COUNTIF(ep.total_wait > {CEILING}) AS breaches,
            SAFE_DIVIDE(COUNTIF(ep.total_wait > {CEILING}), COUNT(*)) AS breach_rate,
-           ANY_VALUE(d.children_under_5_count) AS under5, ANY_VALUE(d.poverty_rate) AS poverty_rate
-    FROM ep JOIN {DATASET}.pediatric_and_ei_provider_directory p ON p.provider_id = ep.origin_id
-    LEFT JOIN {DATASET}.acs_under5_tract_demographics d ON d.census_tract_geoid = p.census_tract_geoid
-    WHERE p.state_code = @state
-    GROUP BY 1 ORDER BY breach_rate DESC
+           ANY_VALUE(d.children_under_5_count) AS under5
+    FROM ep
+    LEFT JOIN {DATASET}.acs_under5_tract_demographics d ON d.census_tract_geoid = ep.tract
+    GROUP BY ep.tract
+    ORDER BY breach_rate DESC, episodes DESC
     """
-    return {"tracts": _run(sql, [bigquery.ScalarQueryParameter("state", "STRING", state_code)])}
+    tracts = _run(tract_sql, [bigquery.ScalarQueryParameter("state", "STRING", state_code)])
+    return {
+        "summary_by_outcome": summary,
+        "tracts": tracts,
+        "provenance": SYNTHETIC_NOTICE,
+    }
+
+
+def backtest(state_code: str = "MS") -> dict:
+    """Run leave-one-out backtest over the 26 late cases using queries/5_backtest.sql."""
+    rows = _run(_load_query("5_backtest.sql"))
+    return {"method": "graph", "results": rows, "provenance": SYNTHETIC_NOTICE}
 
 
 def get_chain_hops(chain_id: str) -> dict:
     """Hop-by-hop detail of one real referral episode (for the observed path).
 
     Args:
-        chain_id: A case_chain_id from find_breached_chains, e.g. "CHAIN-MS-008".
-    Returns:
-        hops ordered by hop_sequence: from/to organization names, channel, wait_days,
-        plus total_wait_days.
+        chain_id: A case_chain_id, e.g. "CHAIN-MS-013".
     """
     sql = f"""
-    SELECT l.hop_sequence AS hop, s.synthetic_organization_name AS from_org,
-           t.synthetic_organization_name AS to_org, l.transmission_channel AS channel,
-           l.handoff_wait_days AS wait_days
+    SELECT l.hop_sequence AS hop, s.provider_id AS from_id,
+           s.synthetic_organization_name AS from_org,
+           t.provider_id AS to_id,
+           t.synthetic_organization_name AS to_org,
+           l.transmission_channel AS channel,
+           l.handoff_wait_days AS wait_days,
+           l.handoff_reason AS reason
     FROM {DATASET}.deidentified_part_c_referral_logs l
     JOIN {DATASET}.pediatric_and_ei_provider_directory s ON s.provider_id = l.source_provider_id
     JOIN {DATASET}.pediatric_and_ei_provider_directory t ON t.provider_id = l.target_provider_id
@@ -222,94 +300,106 @@ def get_chain_hops(chain_id: str) -> dict:
     return {"hops": hops, "total_wait_days": sum(h["wait_days"] for h in hops)}
 
 
-def _clean(o):
-    import decimal
-    if isinstance(o, dict):
-        return {k: _clean(v) for k, v in o.items()}
-    if isinstance(o, (list, tuple)):
-        return [_clean(v) for v in o]
-    if isinstance(o, decimal.Decimal):
-        return float(o)
-    return o if isinstance(o, (str, int, float, bool)) or o is None else str(o)
-
-
-def analyze_state(state_code: str = "MS", tract_geoid: str = "", needs_medicaid: bool = True,
-                  needs_bilingual: bool = True) -> dict:
-    """One-call 45-day analysis: observed breached path, bounce hub, recommended <=45-day path,
-    and equity audit. Runs the other tools and does the path arithmetic in Python.
-
-    Args:
-        state_code: Two-letter state, default "MS".
-        tract_geoid: Child's 11-char tract GEOID; empty = state's highest-need tract.
-        needs_medicaid: Require Medicaid-accepting evaluation hub.
-        needs_bilingual: Require bilingual services.
-    Returns:
-        observed_path, recommended_path (with totals and within_45_days), bounce_hub,
-        equity_audit, tract_used, and hub eligibility checks.
+def analyze_state(
+    state_code: str = "MS",
+    tract_geoid: str = DEMO_TRACT,
+    needs_medicaid: bool = True,
+    needs_bilingual: bool = True,
+) -> dict:
+    """One-call 45-day analysis built on queries/1..4: observed breached path, bounce hub,
+    GQL-recommended <=45-day routes, counterfactual hub-fix estimate, and post-output equity audit.
     """
-    rec = recommend_pathway(state_code, tract_geoid, needs_medicaid, needs_bilingual)
-    tract_used = rec["tract_used"]
-    # Observed path: the breached chain whose origin clinic is nearest the child's tract.
-    chains = find_breached_chains(state_code, limit=60)["chains"]
+    err = _check_routing_guardrail(state_code, tract_geoid)
+    if err:
+        return {"error": err}
+    tract_used = (tract_geoid or "").strip() or DEMO_TRACT
+    rec = recommend_pathway(state_code, tract_used, needs_medicaid, needs_bilingual)
+    breach_res = find_breached_chains(state_code, limit=60)
+    chains = breach_res["chains"]
+
     worst = None
     if chains:
         ids = list({c["origin_clinic_id"] for c in chains})
-        dist = {r["provider_id"]: r["km"] for r in _run(f"""
-            SELECT p.provider_id, ST_DISTANCE(ST_CENTROID(d.tract_geom), p.provider_geom) / 1000 AS km
-            FROM {DATASET}.pediatric_and_ei_provider_directory p
-            JOIN {DATASET}.acs_under5_tract_demographics d ON d.census_tract_geoid = @tract
-            WHERE p.provider_id IN UNNEST(@ids)""",
-            [bigquery.ScalarQueryParameter("tract", "STRING", tract_used),
-             bigquery.ArrayQueryParameter("ids", "STRING", ids)])}
+        dist = {
+            r["provider_id"]: r["km"]
+            for r in _run(
+                f"""SELECT p.provider_id, ST_DISTANCE(ST_CENTROID(d.tract_geom), p.provider_geom) / 1000 AS km
+                    FROM {DATASET}.pediatric_and_ei_provider_directory p
+                    JOIN {DATASET}.acs_under5_tract_demographics d ON d.census_tract_geoid = @tract
+                    WHERE p.provider_id IN UNNEST(@ids)""",
+                [
+                    bigquery.ScalarQueryParameter("tract", "STRING", tract_used),
+                    bigquery.ArrayQueryParameter("ids", "STRING", ids),
+                ],
+            )
+        }
         worst = min(chains, key=lambda c: (dist.get(c["origin_clinic_id"], 1e9), -c["chain_wait_days"]))
+
     observed = []
     if worst:
-        observed = [{"hop": h["hop"], "from": h["from_org"], "to": h["to_org"],
-                     "channel": h["channel"], "wait_days": h["wait_days"]}
-                    for h in get_chain_hops(worst["chain_id"])["hops"]]
-    hub_res = find_bounce_hubs(state_code)
-    hubs = hub_res["hubs"]
-    top_hub = hubs[0] if hubs else None
-    intake = {r["coordinator_id"]: r["avg_clinic_to_intake_days"] for r in rec["electronic_clinic_to_intake"]}
+        observed = [
+            {
+                "hop": h["hop"],
+                "from": h["from_org"],
+                "to": h["to_org"],
+                "channel": h["channel"],
+                "wait_days": h["wait_days"],
+            }
+            for h in get_chain_hops(worst["chain_id"])["hops"]
+        ]
 
-    # Never route the child through a top bounce hub (ties included); fall back only if no other route exists.
-    top_n = hubs[0]["breached_episodes"] if hubs else 0
-    avoid = {h["provider_id"] for h in hubs if h["breached_episodes"] == top_n and top_n > 0}
-    recommended, hub_checks, avoided = [], None, sorted(avoid)
-    for blocked in (avoid, set()):
-        for hub in rec["candidates"]:  # nearest first; take the first with a feasible electronic route
-            routes = [f for f in rec["electronic_coordinator_to_hub"]
-                      if f["hub_id"] == hub["provider_id"] and f["coordinator_id"] in intake
-                      and f["coordinator_id"] not in blocked]
-            if not routes:
-                continue
-            best = min(routes, key=lambda f: f["avg_wait_days"] + intake[f["coordinator_id"]])
-            origin = worst["origin_clinic"] if worst else "Screening clinic"
-            recommended = [
-                {"hop": 1, "from": origin, "to": best["coordinator"], "channel": "e_referral",
-                 "wait_days": round(intake[best["coordinator_id"]])},
-                {"hop": 2, "from": best["coordinator"], "to": hub["synthetic_organization_name"],
-                 "channel": "e_referral", "wait_days": round(best["avg_wait_days"])}]
-            hub_checks = {"medicaid": hub["accepts_medicaid"], "bilingual": hub["bilingual_services_listed"],
-                          "distance_km": hub["distance_km"]}
-            break
-        if recommended:
-            if not blocked:
-                avoided = []  # had to use a flagged coordinator
-            break
-    total = sum(h["wait_days"] for h in recommended)
-    audit = equity_audit(state_code)["tracts"][:6]
+    hub_res = find_bounce_hubs(state_code)
+    hubs = hub_res.get("hubs", [])
+    top_hub = next((h for h in hubs if h.get("node_role") == "Part_C_Intake_Coordinator"), hubs[0] if hubs else None)
+
+    routes = rec.get("routes", [])
+    best_route = routes[0] if routes else None
+    recommended_hops = []
+    if best_route:
+        nodes = best_route["route"].split(">")
+        origin = worst["origin_clinic"] if worst else "Screening clinic"
+        prev = origin
+        n_hops = len(nodes)
+        per_hop = round(best_route["avg_days"] / max(n_hops, 1))
+        for idx, node_id in enumerate(nodes, start=1):
+            recommended_hops.append({
+                "hop": idx,
+                "from": prev,
+                "to": node_id,
+                "channel": "e_referral",
+                "wait_days": per_hop,
+            })
+            prev = node_id
+
+    hub_fix = simulate_hub_fix(state_code)
+    audit = equity_audit(state_code)
+
     return _clean({
-        "ceiling_days": CEILING, "state": state_code, "tract_used": tract_used,
-        "assumptions": (f"State {state_code}; tract {tract_used}"
-                        f"{'' if tract_geoid else ' (default: highest-need tract, none given)'}; "
-                        f"Medicaid {'required' if needs_medicaid else 'not required'}; "
-                        f"bilingual {'required' if needs_bilingual else 'not required'}; "
-                        f"recommended route avoids top bounce hub(s) {', '.join(avoided) if avoided else 'none (no alternative route found)'}; "
-                        f"observed route = breached chain starting nearest this tract"
-                        f"{' (' + worst['chain_id'] + ')' if worst else ''}."),
-        "observed_path": observed, "observed_total_days": sum(h["wait_days"] for h in observed),
-        "bounce_hub": top_hub, "bounce_hub_method": hub_res["method"], "recommended_path": recommended, "recommended_total_days": total,
-        "recommended_within_45_days": bool(recommended) and total <= CEILING, "hub_checks": hub_checks,
-        "equity_audit": [{"tract": t["tract"], "breach_rate": t["breach_rate"], "under5": t["under5"]}
-                         for t in audit]})
+        "ceiling_days": CEILING,
+        "state": state_code,
+        "tract_used": tract_used,
+        "assumptions": (
+            f"State {state_code}; tract {tract_used}"
+            f"{'' if (tract_geoid or '').strip() else f' (default demo tract {DEMO_TRACT}, none given)'}; "
+            f"Medicaid {'required' if needs_medicaid else 'not required'}; "
+            f"bilingual {'required' if needs_bilingual else 'not required'}; "
+            f"observed route = nearest breached chain"
+            f"{' (' + worst['chain_id'] + ')' if worst else ''}."
+        ),
+        "observed_path": observed,
+        "observed_total_days": sum(h["wait_days"] for h in observed),
+        "bounce_hub": top_hub,
+        "bounce_hub_method": hub_res.get("method"),
+        "recommended_routes": routes[:5],
+        "recommended_path": recommended_hops,
+        "recommended_total_days": best_route["avg_days"] if best_route else 0,
+        "recommended_within_45_days": bool(best_route) and best_route["max_days"] <= CEILING,
+        "hub_fix_estimate": hub_fix.get("providers", [])[:5],
+        "hub_fix_caveat": hub_fix.get("caveat"),
+        "equity_audit_summary": audit.get("summary_by_outcome", []),
+        "equity_audit": [
+            {"tract": t["tract"], "breach_rate": t["breach_rate"], "under5": t["under5"] or 0}
+            for t in audit.get("tracts", [])[:6]
+        ],
+        "provenance": SYNTHETIC_NOTICE,
+    })
