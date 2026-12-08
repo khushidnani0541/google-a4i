@@ -4,7 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  ACS_TRACTS_BY_STATE,
+  SAMPLE_FORM_PRESETS,
+  buildDefaultIntakeForState,
+} from './src/data/mockMultiStateData.ts';
+import {
   approveAndDispatchPathwayOnStore,
+  buildServerSampleCase,
+  completeNextStepOnStore,
   computeLiveClarificationChat,
   computeLiveManualWhatIf,
   computeLiveRegionalFixes,
@@ -16,6 +23,7 @@ import {
   mutateMsProviderCapacity,
   parseRawMsIntakeText,
   processForm1037Submission,
+  rescueCaseOnStore,
   tryForwardToUpstreamAdk,
 } from './server/msPipelineStore.ts';
 import {
@@ -27,10 +35,18 @@ import {
   adkAgentHost,
   adkCaregiverNote,
   adkClarifyChat,
+  adkEquityAuditSummary,
+  adkFetchIntakeScenarios,
+  adkGenerateSampleCase,
+  adkParseRawIntake,
+  adkRescueCase,
   adkRoutingInsight,
+  adkSimulateCaseOverride,
+  adkSimulateRegionalFixes,
   isAdkAgentConfigured,
 } from './server/adkAgent.ts';
 import type {
+  ActiveInFlightCase,
   CanonicalIntakeCase,
   ChatClarifyRequest,
   ManualWhatIfRequest,
@@ -149,7 +165,7 @@ async function startServer() {
     }
   });
 
-  // 5. Inbound Paper Fax / Packet Text Extraction
+  // 5. Inbound Paper Fax / Packet Text Extraction (ADK agent primary, regex fallback when offline)
   app.post('/api/intake/parse', async (req, res) => {
     try {
       const payload = req.body as {
@@ -166,6 +182,22 @@ async function startServer() {
         res.json(upstream);
         return;
       }
+      if (isAdkAgentConfigured()) {
+        const stateCode = payload.state_code || 'MS';
+        const providers = getLiveProvidersForState(stateCode);
+        const fallback = buildDefaultIntakeForState(stateCode).intake_case;
+        const adkParsed = await adkParseRawIntake(
+          payload.raw_text,
+          stateCode,
+          payload.coordinator_hub_id,
+          providers,
+          fallback
+        );
+        if (adkParsed) {
+          res.json(adkParsed);
+          return;
+        }
+      }
       const parsed = parseRawMsIntakeText(payload);
       res.json(parsed);
     } catch (err) {
@@ -176,7 +208,64 @@ async function startServer() {
     }
   });
 
-  // 6. Dynamic Multi-Hop ReferralGraph Pathway Recommendation
+  // 5b. Generate dynamic referral case via ADK agent (grounded in live MS tracts & providers)
+  app.post('/api/intake/generate-sample', async (req, res) => {
+    try {
+      const { state_code = 'MS', coordinator_hub_id = 'SYN-PROV-MS-012' } =
+        (req.body ?? {}) as {
+          state_code?: StateCode;
+          coordinator_hub_id?: string;
+        };
+      if (isAdkAgentConfigured()) {
+        const providers = getLiveProvidersForState(state_code);
+        const tracts = (ACS_TRACTS_BY_STATE[state_code] ?? ACS_TRACTS_BY_STATE.MS).map(
+          (t) => t.census_tract_geoid
+        );
+        const adkSample = await adkGenerateSampleCase(
+          state_code,
+          coordinator_hub_id,
+          providers,
+          tracts
+        );
+        if (adkSample) {
+          res.json(adkSample);
+          return;
+        }
+      }
+      res.json(buildServerSampleCase(state_code, coordinator_hub_id));
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error ? err.message : 'Failed to generate sample case.',
+      });
+    }
+  });
+
+  // 5c. Fetch intake sample scenarios (ADK-grounded when ADK is online)
+  app.get('/api/intake/scenarios/:stateCode', async (req, res) => {
+    const stateCode = (req.params.stateCode?.toUpperCase() || 'MS') as StateCode;
+    if (isAdkAgentConfigured()) {
+      const providers = getLiveProvidersForState(stateCode);
+      const tracts = (ACS_TRACTS_BY_STATE[stateCode] ?? ACS_TRACTS_BY_STATE.MS).map(
+        (t) => t.census_tract_geoid
+      );
+      const adkScenarios = await adkFetchIntakeScenarios(
+        stateCode,
+        providers,
+        tracts
+      );
+      if (adkScenarios && adkScenarios.length > 0) {
+        res.json({ source: 'adk', scenarios: adkScenarios });
+        return;
+      }
+    }
+    res.json({
+      source: 'engine',
+      scenarios: SAMPLE_FORM_PRESETS.filter((p) => p.state_code === stateCode),
+    });
+  });
+
+  // 6. Dynamic Multi-Hop ReferralGraph Pathway Recommendation (+ ADK grounding when configured)
   app.post('/api/routing/recommend', async (req, res) => {
     try {
       const body = req.body as
@@ -198,6 +287,19 @@ async function startServer() {
       }
 
       const recommendation = computeLiveRouting(intakeCase);
+      if (isAdkAgentConfigured()) {
+        const insight = await adkRoutingInsight(intakeCase);
+        if (insight) {
+          recommendation.agent_insight = {
+            status: 'ready',
+            source: 'adk',
+            hub_warning: insight.hub_warning,
+            route_summary: insight.route_summary,
+            tool_calls: insight.tool_calls,
+          };
+          recommendation.regional_bounce_hub_warning = insight.hub_warning;
+        }
+      }
       res.json(recommendation);
     } catch (err) {
       res.status(400).json({
@@ -242,7 +344,54 @@ async function startServer() {
     }
   });
 
-  // 8. What-If Simulation Studio (Case Override & Regional Bottleneck Fixes)
+  // 7b. Mid-Journey Rescue Re-Route (ADK agent primary, live provider store fallback)
+  app.post('/api/cases/rescue-reroute', async (req, res) => {
+    try {
+      const { item, tract_geoid } = (req.body ?? {}) as {
+        item?: ActiveInFlightCase;
+        tract_geoid?: string;
+      };
+      if (!item || !item.case_id) {
+        res.status(400).json({ error: 'Active case item is required.' });
+        return;
+      }
+      const providers = getLiveProvidersForState(item.state_code || 'MS');
+      const adkRescue = isAdkAgentConfigured()
+        ? await adkRescueCase(item, providers, tract_geoid)
+        : null;
+      const result = rescueCaseOnStore(item, adkRescue);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error ? err.message : 'Failed to re-route case.',
+      });
+    }
+  });
+
+  // 7c. Persist queue next-step action
+  app.post('/api/cases/next-step', (req, res) => {
+    try {
+      const { case_id, recommended_next_step } = (req.body ?? {}) as {
+        case_id?: string;
+        recommended_next_step?: ActiveInFlightCase['recommended_next_step'];
+      };
+      if (!case_id || !recommended_next_step) {
+        res
+          .status(400)
+          .json({ error: 'case_id and recommended_next_step are required.' });
+        return;
+      }
+      res.json(completeNextStepOnStore(case_id, recommended_next_step));
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error ? err.message : 'Failed to update next step.',
+      });
+    }
+  });
+
+  // 8. What-If Simulation Studio (Case Override & Regional Bottleneck Fixes + ADK Assessment)
   app.post('/api/simulate/what-if', async (req, res) => {
     try {
       const upstream = await tryForwardToUpstreamAdk(
@@ -256,18 +405,33 @@ async function startServer() {
       }
 
       if (req.body?.mode === 'REGIONAL_FIX') {
-        const result = computeLiveRegionalFixes(
-          req.body as {
-            state_code: StateCode;
-            coordinator_hub_id: string;
-            fixes: RegionalFixConfig;
+        const regPayload = req.body as {
+          state_code: StateCode;
+          coordinator_hub_id: string;
+          fixes: RegionalFixConfig;
+        };
+        const result = computeLiveRegionalFixes(regPayload);
+        if (isAdkAgentConfigured()) {
+          const assessment = await adkSimulateRegionalFixes({
+            ...regPayload,
+            result,
+          });
+          if (assessment) {
+            result.agent_assessment = assessment;
           }
-        );
+        }
         res.json(result);
         return;
       }
 
-      const result = computeLiveManualWhatIf(req.body as ManualWhatIfRequest);
+      const manualReq = req.body as ManualWhatIfRequest;
+      const result = computeLiveManualWhatIf(manualReq);
+      if (isAdkAgentConfigured()) {
+        const assessment = await adkSimulateCaseOverride(manualReq, result);
+        if (assessment) {
+          result.agent_assessment = assessment;
+        }
+      }
       res.json(result);
     } catch (err) {
       res.status(400).json({
@@ -335,6 +499,13 @@ async function startServer() {
       return;
     }
     res.json(getObservatorySnapshot(stateCode));
+  });
+
+  // 9b. Live ADK Equity & Bounce Audit Cross-Check
+  app.post('/api/observatory/agent-audit', async (req, res) => {
+    const stateCode = ((req.body as { state_code?: StateCode })?.state_code ||
+      'MS') as StateCode;
+    res.json(await adkEquityAuditSummary(stateCode));
   });
 
   // 10. Coordinator Clarification Co-Pilot

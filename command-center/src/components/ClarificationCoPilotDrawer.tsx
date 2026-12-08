@@ -35,12 +35,18 @@ interface ClarificationCoPilotDrawerProps {
   inspectedHistoricalChainId?: string;
 }
 
-const QUICK_PROMPTS = [
-  'Why were closer evaluation centers skipped for this child?',
-  'Why use family home language instead of census estimates?',
-  'Why does Delta Intake Hub cause late cases despite a short wait?',
-  'What happens if we send this referral by paper fax?',
-];
+function buildDynamicPrompts(
+  childAlias: string,
+  hubAlias: string,
+  language: string
+): string[] {
+  return [
+    `Why were closer evaluation centers skipped for ${childAlias}?`,
+    `Why verify ${language} home language directly instead of census estimates?`,
+    `Why does ${hubAlias} cause late cases despite a short internal wait?`,
+    `What happens if ${childAlias}'s referral arrives by paper fax?`,
+  ];
+}
 
 function friendlyToolName(rawName: string): string {
   if (rawName.includes('GQL')) return 'Multi-Stop Route Check';
@@ -137,24 +143,13 @@ export const ClarificationCoPilotDrawer: React.FC<
     activeCase.child_Display_Label
   );
   const hubAlias = cleanOrgName(activeCoordinatorId, activeCoordinatorId);
+  const dynamicPrompts = buildDynamicPrompts(
+    childAlias,
+    hubAlias,
+    activeCase.primary_home_language
+  );
 
-  const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    {
-      id: 'welcome-1',
-      role: 'assistant',
-      timestamp: '09:34',
-      content: `Ready to help with **${childAlias}** (${activeCase.child_age_months}m, ${activeCase.primary_home_language}). Pick a question above or ask why a specific clinic or route was selected.`,
-      tool_calls: [
-        {
-          tool_name: 'ISO GQL ReferralGraph -{2,4}->',
-          summary: 'Checked all 2-to-4 stop Mississippi care paths under 45 days.',
-          gql_or_sql_preview: `GRAPH a4i_early_intervention.ReferralGraph
-MATCH (c:CareNode {state_code: '${activeState}'})-[h:ReferralHandoff]->{2,4}(v:CareNode)
-RETURN COUNT(*) AS candidate_multi_hop_chains;`,
-        },
-      ],
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
 
   if (!isOpen) return null;
 
@@ -239,7 +234,7 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
           Suggested Questions
         </div>
         <div className="flex flex-col gap-1.5">
-          {QUICK_PROMPTS.map((prompt) => (
+          {dynamicPrompts.map((prompt) => (
             <button
               key={prompt}
               type="button"
@@ -255,6 +250,12 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
+        {messages.length === 0 && !isSending && (
+          <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 leading-relaxed">
+            Ask a question below or click a suggested prompt to query the live ADK agent for{' '}
+            <strong className="font-semibold text-slate-900">{childAlias}</strong>.
+          </div>
+        )}
         {messages.map((m) => (
           <div
             key={m.id}

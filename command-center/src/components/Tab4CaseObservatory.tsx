@@ -12,6 +12,10 @@ import type {
   HistoricalCaseChain,
   ObservatoryDatasetResponse,
 } from '../types/domain';
+import {
+  completeCaseNextStep,
+  rescueAtRiskCase,
+} from '../services/api';
 import { PathwayChain } from './PathwayChain';
 import { HintTooltip, InfoHint } from './HintTooltip';
 import {
@@ -27,6 +31,7 @@ interface Tab4CaseObservatoryProps {
   newlyApprovedCases: ActiveInFlightCase[];
   onInspectHistoricalChain: (chainId: string) => void;
   onOpenCaseInRouting?: (item: ActiveInFlightCase) => void;
+  onWatchlistUpdated?: (watchlist: ActiveInFlightCase[]) => void;
 }
 
 type ChainFilter =
@@ -41,6 +46,7 @@ interface RescuedCaseState {
   newCustodianId: string;
   newProjectedDay: number;
   savedDays: number;
+  statusSummary: string;
 }
 
 export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
@@ -48,6 +54,7 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
   newlyApprovedCases,
   onInspectHistoricalChain,
   onOpenCaseInRouting,
+  onWatchlistUpdated,
 }) => {
   const [chainFilter, setChainFilter] = useState<ChainFilter>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -57,6 +64,8 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
   const [rescuedCases, setRescuedCases] = useState<
     Record<string, RescuedCaseState>
   >({});
+  const [rescuingCaseIds, setRescuingCaseIds] = useState<Record<string, boolean>>({});
+  const [updatingStepIds, setUpdatingStepIds] = useState<Record<string, boolean>>({});
 
   const combinedWatchlist = useMemo(() => {
     const stateApproved = newlyApprovedCases.filter(
@@ -116,32 +125,45 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
     filteredHistoricalChains.find((c) => c.case_chain_id === selectedChainId) ||
     filteredHistoricalChains[0];
 
-  const handleRescueAtRiskCase = (item: ActiveInFlightCase) => {
-    const targetDay = 34;
-    const saved = Math.max(8, item.projected_completion_day - targetDay);
-    setRescuedCases((prev) => ({
-      ...prev,
-      [item.case_id]: {
-        newCustodianName: 'Yazoo Bilingual Eval Center',
-        newCustodianId: 'SYN-PROV-MS-102',
-        newProjectedDay: targetDay,
-        savedDays: saved,
-      },
-    }));
+  const handleRescueAtRiskCase = async (item: ActiveInFlightCase) => {
+    setRescuingCaseIds((prev) => ({ ...prev, [item.case_id]: true }));
+    try {
+      const res = await rescueAtRiskCase(item);
+      setRescuedCases((prev) => ({
+        ...prev,
+        [item.case_id]: {
+          newCustodianName: cleanOrgName(
+            res.new_custodian_name,
+            res.new_custodian_id
+          ),
+          newCustodianId: res.new_custodian_id,
+          newProjectedDay: res.new_projected_day,
+          savedDays: res.saved_days,
+          statusSummary: res.status_summary,
+        },
+      }));
+      if (res.updated_watchlist && onWatchlistUpdated) {
+        onWatchlistUpdated(res.updated_watchlist);
+      }
+    } finally {
+      setRescuingCaseIds((prev) => ({ ...prev, [item.case_id]: false }));
+    }
   };
 
-  const handleTriggerNextStep = (item: ActiveInFlightCase) => {
-    const shortStep = item.recommended_next_step
-      .replace('Schedule NEMT Transport', 'Ride Booked')
-      .replace('Request Eval Consent', 'Consent Sent')
-      .replace('Request Consent', 'Consent Sent')
-      .replace('Confirm Therapy Slot', 'Therapy Locked')
-      .replace('Confirm Therapy', 'Therapy Locked')
-      .replace('Book Ride', 'Ride Booked');
-    setCompletedActions((prev) => ({
-      ...prev,
-      [item.case_id]: shortStep,
-    }));
+  const handleTriggerNextStep = async (item: ActiveInFlightCase) => {
+    setUpdatingStepIds((prev) => ({ ...prev, [item.case_id]: true }));
+    try {
+      const res = await completeCaseNextStep(item);
+      setCompletedActions((prev) => ({
+        ...prev,
+        [item.case_id]: res.completed_label,
+      }));
+      if (res.updated_watchlist && onWatchlistUpdated) {
+        onWatchlistUpdated(res.updated_watchlist);
+      }
+    } finally {
+      setUpdatingStepIds((prev) => ({ ...prev, [item.case_id]: false }));
+    }
   };
 
   const friendlyCategory = (cat: HistoricalCaseChain['category']): string => {
@@ -305,7 +327,7 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
 
                     <td className="py-3 px-3 align-top text-slate-700 leading-snug">
                       {rescue
-                        ? `Re-routed digitally to Yazoo Bilingual Eval Center; ${rescue.savedDays} days saved (On Track).`
+                        ? humanizeDbProse(rescue.statusSummary)
                         : humanizeDbProse(c.latest_case_update)}
                     </td>
 
@@ -314,20 +336,21 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
                         {rescue ? (
                           <span className="inline-flex items-center gap-1 rounded bg-emerald-100 border border-emerald-200 px-2 py-1 text-[11px] font-semibold text-emerald-800">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                            <span>On Track (34d)</span>
+                            <span>On Track ({rescue.newProjectedDay}d)</span>
                           </span>
                         ) : isAtRisk ? (
                           <HintTooltip
                             position="top"
                             align="right"
-                            text={`Do Nothing: Day ${c.projected_completion_day} breach at English-only clinic. 1-Click Re-Route: Digital transfer to Yazoo Bilingual Center finishes on Day 34 (saves ${c.projected_completion_day - 34} days).`}
+                            text={`Do Nothing: projected Day ${c.projected_completion_day} breach. 1-Click Re-Route asks the ADK agent to pick the fastest compliant digital center.`}
                           >
                             <button
                               type="button"
+                              disabled={Boolean(rescuingCaseIds[c.case_id])}
                               onClick={() => handleRescueAtRiskCase(c)}
-                              className="h-7 px-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                              className="h-7 px-2.5 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
                             >
-                              Re-Route (34d)
+                              {rescuingCaseIds[c.case_id] ? 'Re-Routing...' : '1-Click Re-Route'}
                             </button>
                           </HintTooltip>
                         ) : actionDone ? (
@@ -343,10 +366,11 @@ export const Tab4CaseObservatory: React.FC<Tab4CaseObservatoryProps> = ({
                           >
                             <button
                               type="button"
+                              disabled={Boolean(updatingStepIds[c.case_id])}
                               onClick={() => handleTriggerNextStep(c)}
-                              className="h-7 px-2.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                              className="h-7 px-2.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 disabled:opacity-60 text-white text-[11px] font-semibold transition-colors cursor-pointer"
                             >
-                              {shortActionLabel}
+                              {updatingStepIds[c.case_id] ? 'Saving...' : shortActionLabel}
                             </button>
                           </HintTooltip>
                         )}
