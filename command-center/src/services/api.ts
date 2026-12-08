@@ -1,21 +1,27 @@
 import type {
+  ActiveInFlightCase,
   AgentInsight,
+  AgentObservatoryAuditResponse,
   ApprovePathwayDispatchResponse,
   CanonicalIntakeCase,
   CaregiverBilingualNote,
   CareNode,
   ChatClarifyRequest,
   ChatClarifyResponse,
+  GeneratedSampleCaseResponse,
   ManualWhatIfRequest,
   ManualWhatIfResponse,
   MsdhForm1037SubmissionPayload,
   MsdhForm1037SubmissionReceipt,
+  NextStepActionResponse,
   ObservatoryDatasetResponse,
   PathwayRoute,
   ProviderCapacityMutationRequest,
   RegionalFixConfig,
   RegionalFixSimulationResult,
+  RescueCaseResponse,
   RoutingRecommendationResponse,
+  SampleFormPreset,
   StateCode,
 } from '../types/domain';
 import {
@@ -28,9 +34,58 @@ import {
 } from '../utils/graphEngine';
 import {
   ACS_TRACTS_BY_STATE,
+  SAMPLE_FORM_PRESETS,
   buildDefaultIntakeForState,
   getProvidersForState,
 } from '../data/mockMultiStateData';
+
+export interface AdkActivitySnapshot {
+  isThinking: boolean;
+  activeCount: number;
+  activeLabel: string;
+}
+
+const activeAdkTasks = new Map<number, string>();
+let adkTaskSeq = 0;
+const adkListeners = new Set<(snap: AdkActivitySnapshot) => void>();
+
+export function getAdkActivitySnapshot(): AdkActivitySnapshot {
+  const labels = [...activeAdkTasks.values()];
+  return {
+    isThinking: activeAdkTasks.size > 0,
+    activeCount: activeAdkTasks.size,
+    activeLabel: labels[labels.length - 1] ?? '',
+  };
+}
+
+function notifyAdkListeners() {
+  const snap = getAdkActivitySnapshot();
+  for (const listener of adkListeners) {
+    listener(snap);
+  }
+}
+
+export function subscribeAdkActivity(
+  listener: (snap: AdkActivitySnapshot) => void
+): () => void {
+  adkListeners.add(listener);
+  listener(getAdkActivitySnapshot());
+  return () => {
+    adkListeners.delete(listener);
+  };
+}
+
+async function trackAdkCall<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  const id = ++adkTaskSeq;
+  activeAdkTasks.set(id, label);
+  notifyAdkListeners();
+  try {
+    return await fn();
+  } finally {
+    activeAdkTasks.delete(id);
+    notifyAdkListeners();
+  }
+}
 
 export type DataSource = 'bigquery' | 'mock';
 let dataSource: DataSource = 'mock';
@@ -229,55 +284,95 @@ export async function parseRawIntakeForm(payload: {
   state_code: StateCode;
   coordinator_hub_id: string;
 }): Promise<CanonicalIntakeCase> {
-  try {
-    return await apiRequest<CanonicalIntakeCase>('/api/intake/parse', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    const fallback = buildDefaultIntakeForState('MS').intake_case;
-    const text = payload.raw_text;
-    const ageMatch = text.match(/(\d{1,2})\s*MONTHS?/i);
-    const geoidMatch = text.match(/\b(28\d{9})\b/);
-    const isSpanish = /español|spanish/i.test(text);
-    const isEhr = /EHR|ELECTRONIC PORTAL/i.test(text);
-    const hasConsent = /WRITTEN.*CONSENT\s*(SIGNED|VERIFIED|ATTACHED)/i.test(text);
-    const isNicu = /NICU|PREMATURITY|FAST-TRACK|ESTABLISHED MEDICAL/i.test(text);
+  return trackAdkCall('Extracting referral fax with ADK...', async () => {
+    try {
+      return await apiRequest<CanonicalIntakeCase>('/api/intake/parse', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      const fallback = buildDefaultIntakeForState('MS').intake_case;
+      const text = payload.raw_text;
+      const ageMatch = text.match(/(\d{1,2})\s*MONTHS?/i);
+      const geoidMatch = text.match(/\b(28\d{9})\b/);
+      const isSpanish = /español|spanish/i.test(text);
+      const isEhr = /EHR|ELECTRONIC PORTAL/i.test(text);
+      const hasConsent = /WRITTEN.*CONSENT\s*(SIGNED|VERIFIED|ATTACHED)/i.test(text);
+      const isNicu = /NICU|PREMATURITY|FAST-TRACK|ESTABLISHED MEDICAL/i.test(text);
 
-    return {
-      ...fallback,
-      state_code: 'MS',
-      coordinator_hub_id: payload.coordinator_hub_id,
-      child_age_months: ageMatch
-        ? Math.min(35, Math.max(0, Number(ageMatch[1])))
-        : fallback.child_age_months,
-      child_home_tract_geoid: geoidMatch
-        ? geoidMatch[1]
-        : fallback.child_home_tract_geoid,
-      primary_home_language: isSpanish ? 'Spanish' : 'English',
-      inbound_channel: isEhr ? 'ehr_electronic_portal' : 'paper_fax',
-      written_eval_consent_obtained: hasConsent,
-      qualifying_medical_fast_track: isNicu,
-      raw_referral_form_text: payload.raw_text,
-    };
-  }
+      return {
+        ...fallback,
+        state_code: 'MS',
+        coordinator_hub_id: payload.coordinator_hub_id,
+        child_age_months: ageMatch
+          ? Math.min(35, Math.max(0, Number(ageMatch[1])))
+          : fallback.child_age_months,
+        child_home_tract_geoid: geoidMatch
+          ? geoidMatch[1]
+          : fallback.child_home_tract_geoid,
+        primary_home_language: isSpanish ? 'Spanish' : 'English',
+        inbound_channel: isEhr ? 'ehr_electronic_portal' : 'paper_fax',
+        written_eval_consent_obtained: hasConsent,
+        qualifying_medical_fast_track: isNicu,
+        raw_referral_form_text: payload.raw_text,
+      };
+    }
+  });
+}
+
+export async function generateSampleIntakeCase(
+  stateCode: StateCode = 'MS',
+  coordinatorHubId = 'SYN-PROV-MS-012'
+): Promise<GeneratedSampleCaseResponse> {
+  return trackAdkCall('Generating live ADK referral...', async () => {
+    return apiRequest<GeneratedSampleCaseResponse>(
+      '/api/intake/generate-sample',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          state_code: stateCode,
+          coordinator_hub_id: coordinatorHubId,
+        }),
+      }
+    );
+  });
+}
+
+export async function fetchIntakeScenarios(
+  stateCode: StateCode = 'MS'
+): Promise<SampleFormPreset[]> {
+  return trackAdkCall('Loading ADK intake scenarios...', async () => {
+    try {
+      const res = await apiRequest<{
+        source: string;
+        scenarios: SampleFormPreset[];
+      }>(`/api/intake/scenarios/${encodeURIComponent(stateCode)}`);
+      return res.scenarios.length > 0
+        ? res.scenarios
+        : SAMPLE_FORM_PRESETS.filter((p) => p.state_code === stateCode);
+    } catch {
+      return SAMPLE_FORM_PRESETS.filter((p) => p.state_code === stateCode);
+    }
+  });
 }
 
 export async function fetchRoutingRecommendations(
   intakeCase: CanonicalIntakeCase,
   liveProviders?: CareNode[]
 ): Promise<RoutingRecommendationResponse> {
-  try {
-    return await apiRequest<RoutingRecommendationResponse>(
-      '/api/routing/recommend',
-      {
-        method: 'POST',
-        body: JSON.stringify({ intake_case: intakeCase }),
-      }
-    );
-  } catch {
-    return computeRoutingRecommendations(intakeCase, liveProviders);
-  }
+  return trackAdkCall('Analyzing ReferralGraph pathways...', async () => {
+    try {
+      return await apiRequest<RoutingRecommendationResponse>(
+        '/api/routing/recommend',
+        {
+          method: 'POST',
+          body: JSON.stringify({ intake_case: intakeCase }),
+        }
+      );
+    } catch {
+      return computeRoutingRecommendations(intakeCase, liveProviders);
+    }
+  });
 }
 
 export async function approveAndDispatchPathway(
@@ -293,18 +388,44 @@ export async function approveAndDispatchPathway(
   );
 }
 
+export async function rescueAtRiskCase(
+  item: ActiveInFlightCase,
+  tractGeoid?: string
+): Promise<RescueCaseResponse> {
+  return trackAdkCall('Finding compliant rescue route...', async () => {
+    return apiRequest<RescueCaseResponse>('/api/cases/rescue-reroute', {
+      method: 'POST',
+      body: JSON.stringify({ item, tract_geoid: tractGeoid }),
+    });
+  });
+}
+
+export async function completeCaseNextStep(
+  item: ActiveInFlightCase
+): Promise<NextStepActionResponse> {
+  return apiRequest<NextStepActionResponse>('/api/cases/next-step', {
+    method: 'POST',
+    body: JSON.stringify({
+      case_id: item.case_id,
+      recommended_next_step: item.recommended_next_step,
+    }),
+  });
+}
+
 export async function simulateManualWhatIf(
   request: ManualWhatIfRequest,
   liveProviders?: CareNode[]
 ): Promise<ManualWhatIfResponse> {
-  try {
-    return await apiRequest<ManualWhatIfResponse>('/api/simulate/what-if', {
-      method: 'POST',
-      body: JSON.stringify({ mode: 'CASE_OVERRIDE', ...request }),
-    });
-  } catch {
-    return evaluateManualWhatIf(request, liveProviders);
-  }
+  return trackAdkCall('Running ADK route override check...', async () => {
+    try {
+      return await apiRequest<ManualWhatIfResponse>('/api/simulate/what-if', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'CASE_OVERRIDE', ...request }),
+      });
+    } catch {
+      return evaluateManualWhatIf(request, liveProviders);
+    }
+  });
 }
 
 export async function simulateRegionalNetworkFixes(payload: {
@@ -312,18 +433,23 @@ export async function simulateRegionalNetworkFixes(payload: {
   coordinator_hub_id: string;
   fixes: RegionalFixConfig;
 }): Promise<RegionalFixSimulationResult> {
-  try {
-    return await apiRequest<RegionalFixSimulationResult>('/api/simulate/what-if', {
-      method: 'POST',
-      body: JSON.stringify({ mode: 'REGIONAL_FIX', ...payload }),
-    });
-  } catch {
-    return evaluateRegionalFixes(
-      payload.state_code,
-      payload.coordinator_hub_id,
-      payload.fixes
-    );
-  }
+  return trackAdkCall('Simulating regional hub upgrade...', async () => {
+    try {
+      return await apiRequest<RegionalFixSimulationResult>(
+        '/api/simulate/what-if',
+        {
+          method: 'POST',
+          body: JSON.stringify({ mode: 'REGIONAL_FIX', ...payload }),
+        }
+      );
+    } catch {
+      return evaluateRegionalFixes(
+        payload.state_code,
+        payload.coordinator_hub_id,
+        payload.fixes
+      );
+    }
+  });
 }
 
 export async function fetchObservatoryData(
@@ -343,31 +469,53 @@ export async function fetchObservatoryData(
   }
 }
 
+export async function fetchAgentObservatoryAudit(
+  stateCode: StateCode = 'MS'
+): Promise<AgentObservatoryAuditResponse> {
+  return trackAdkCall('Running ADK equity audit...', async () => {
+    try {
+      return await apiRequest<AgentObservatoryAuditResponse>(
+        '/api/observatory/agent-audit',
+        {
+          method: 'POST',
+          body: JSON.stringify({ state_code: stateCode }),
+        }
+      );
+    } catch {
+      return { status: 'unavailable', source: 'adk' };
+    }
+  });
+}
+
 export async function sendClarificationChat(
   request: ChatClarifyRequest,
   liveProviders?: CareNode[]
 ): Promise<ChatClarifyResponse> {
-  try {
-    return await apiRequest<ChatClarifyResponse>('/api/chat/clarify', {
-      method: 'POST',
-      body: JSON.stringify(request),
-    });
-  } catch {
-    return generateClarificationReply(request, liveProviders);
-  }
+  return trackAdkCall('Co-Pilot querying ADK agent...', async () => {
+    try {
+      return await apiRequest<ChatClarifyResponse>('/api/chat/clarify', {
+        method: 'POST',
+        body: JSON.stringify(request),
+      });
+    } catch {
+      return generateClarificationReply(request, liveProviders);
+    }
+  });
 }
 
 export async function fetchAgentInsight(
   intakeCase: CanonicalIntakeCase
 ): Promise<AgentInsight> {
-  try {
-    return await apiRequest<AgentInsight>('/api/routing/agent-insight', {
-      method: 'POST',
-      body: JSON.stringify({ intake_case: intakeCase }),
-    });
-  } catch {
-    return { status: 'unavailable', source: 'adk' };
-  }
+  return trackAdkCall('Checking ADK bottleneck insight...', async () => {
+    try {
+      return await apiRequest<AgentInsight>('/api/routing/agent-insight', {
+        method: 'POST',
+        body: JSON.stringify({ intake_case: intakeCase }),
+      });
+    } catch {
+      return { status: 'unavailable', source: 'adk' };
+    }
+  });
 }
 
 export async function fetchAgentCaregiverNote(
@@ -375,20 +523,22 @@ export async function fetchAgentCaregiverNote(
   pathway: PathwayRoute,
   dueDate: string
 ): Promise<CaregiverBilingualNote | null> {
-  try {
-    const res = await apiRequest<{
-      status: string;
-      note?: CaregiverBilingualNote;
-    }>('/api/routing/agent-caregiver-note', {
-      method: 'POST',
-      body: JSON.stringify({
-        intake_case: intakeCase,
-        pathway,
-        due_date: dueDate,
-      }),
-    });
-    return res.status === 'ready' && res.note ? res.note : null;
-  } catch {
-    return null;
-  }
+  return trackAdkCall('Drafting bilingual family note...', async () => {
+    try {
+      const res = await apiRequest<{
+        status: string;
+        note?: CaregiverBilingualNote;
+      }>('/api/routing/agent-caregiver-note', {
+        method: 'POST',
+        body: JSON.stringify({
+          intake_case: intakeCase,
+          pathway,
+          due_date: dueDate,
+        }),
+      });
+      return res.status === 'ready' && res.note ? res.note : null;
+    } catch {
+      return null;
+    }
+  });
 }

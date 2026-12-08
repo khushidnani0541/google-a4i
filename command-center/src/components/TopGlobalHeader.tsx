@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Building2,
+  Loader2,
   MapPin,
   MessageSquareText,
 } from 'lucide-react';
@@ -23,6 +24,8 @@ interface TopGlobalHeaderProps {
   liveProviders?: CareNode[];
   isChatOpen: boolean;
   onToggleChat: () => void;
+  isAgentThinking?: boolean;
+  agentThinkingLabel?: string;
 }
 
 export const TopGlobalHeader: React.FC<TopGlobalHeaderProps> = ({
@@ -32,6 +35,8 @@ export const TopGlobalHeader: React.FC<TopGlobalHeaderProps> = ({
   liveProviders,
   isChatOpen,
   onToggleChat,
+  isAgentThinking = false,
+  agentThinkingLabel = 'Agent thinking...',
 }) => {
   const meta = STATE_PROGRAMS.MS;
   const sourceProviders =
@@ -67,8 +72,8 @@ export const TopGlobalHeader: React.FC<TopGlobalHeaderProps> = ({
           />
         </div>
 
-        {/* Right Controls with Hover Tooltips */}
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        {/* Right Controls with Hover Tooltips & Top-Right Agent Thinking UI */}
+        <div className="flex flex-wrap items-center justify-end gap-3 shrink-0">
           <HintTooltip
             position="bottom"
             text="Statewide share of referred Mississippi toddlers receiving their care plan within 45 days."
@@ -136,6 +141,28 @@ export const TopGlobalHeader: React.FC<TopGlobalHeaderProps> = ({
               <span>{isChatOpen ? 'Hide Co-Pilot' : 'Open Co-Pilot'}</span>
             </button>
           </HintTooltip>
+
+          {isAgentThinking && (
+            <HintTooltip
+              position="bottom"
+              align="right"
+              text={agentThinkingLabel || 'Waiting for live ADK agent response...'}
+            >
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="adk-thinking-indicator"
+                className="h-9 px-3 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-800 text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-default"
+              >
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-indigo-500 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-indigo-700" />
+                </span>
+                <Loader2 className="w-3.5 h-3.5 text-indigo-700 animate-spin" aria-hidden="true" />
+                <span>Agent thinking...</span>
+              </div>
+            </HintTooltip>
+          )}
         </div>
       </div>
 

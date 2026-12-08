@@ -7,6 +7,7 @@ import {
   Network,
   RotateCcw,
   Sliders,
+  Sparkles,
 } from 'lucide-react';
 import type {
   CanonicalIntakeCase,
@@ -125,6 +126,7 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
   }, [activeState, initialEvalHubId, initialVendorId]);
 
   useEffect(() => {
+    if (studioMode !== 'CASE_OVERRIDE') return;
     let active = true;
     simulateManualWhatIf(
       {
@@ -146,6 +148,7 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
       active = false;
     };
   }, [
+    studioMode,
     activeCase,
     evalHubId,
     vendorId,
@@ -157,6 +160,7 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
   ]);
 
   useEffect(() => {
+    if (studioMode !== 'REGIONAL_FIX') return;
     let active = true;
     simulateRegionalNetworkFixes({
       state_code: activeState,
@@ -168,7 +172,7 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
     return () => {
       active = false;
     };
-  }, [activeState, activeCoordinatorId, regionalFixes]);
+  }, [studioMode, activeState, activeCoordinatorId, regionalFixes]);
 
   const applyStatusQuoFailureDemo = () => {
     const badEval = evalHubs.find((e) => e.provider_id.endsWith('-101'));
@@ -545,6 +549,13 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
               </div>
             </div>
 
+            {manualResult.agent_assessment?.source === 'adk' && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2.5 text-xs text-slate-800 flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                <span>{humanizeDbProse(manualResult.agent_assessment.summary)}</span>
+              </div>
+            )}
+
             {manualResult.predicted_bounce_triggered && (
               <div className="rounded-lg border border-rose-300 bg-rose-100/80 px-3.5 py-2.5 text-xs text-rose-950 flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2">
@@ -722,6 +733,13 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
                 </div>
               </div>
             </div>
+
+            {regionalResult.agent_assessment?.source === 'adk' && (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3 py-2.5 text-xs text-slate-800 flex items-center gap-2">
+                <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                <span>{humanizeDbProse(regionalResult.agent_assessment.summary)}</span>
+              </div>
+            )}
 
             <div className="space-y-2 pt-2 border-t border-slate-100">
               {regionalResult.intervention_breakdown.map((item, idx) => (

@@ -32,6 +32,7 @@ import {
 } from '../data/mockMultiStateData';
 import {
   formatOfficialMsdhForm1037Packet,
+  generateSampleIntakeCase,
   parseRawIntakeForm,
   submitMsdhForm1037,
 } from '../services/api';
@@ -47,6 +48,7 @@ interface Tab1IntakeReadinessProps {
   activeCase: CanonicalIntakeCase;
   routingData: RoutingRecommendationResponse;
   liveProviders?: CareNode[];
+  scenarios?: SampleFormPreset[];
   submittedReceipts: MsdhForm1037SubmissionReceipt[];
   onApplyPreset: (preset: SampleFormPreset) => void;
   onUpdateCase: (updated: CanonicalIntakeCase) => void;
@@ -96,104 +98,6 @@ const MS_COUNTIES = [
   'Madison County (North Jackson Suburban)',
 ];
 
-const RANDOM_MS_CANDIDATES: {
-  initials: string;
-  age: number;
-  geoid: string;
-  clinicId: string;
-  hubId: string;
-  clinician: string;
-  domain: ConcernDomain;
-  notes: string;
-  lang: HomeLanguage;
-  medicaid: boolean;
-  vehicle: boolean;
-  consent: boolean;
-  fastTrack: boolean;
-  channel: TransmissionChannel;
-}[] = [
-  {
-    initials: 'Camila V.',
-    age: 31,
-    geoid: '28049001800',
-    clinicId: 'SYN-PROV-MS-002',
-    hubId: 'SYN-PROV-MS-014',
-    clinician: 'Dr. Marcus Holloway, MD — Jackson Metro Pediatrics',
-    domain: 'Expressive Speech/Language',
-    notes: 'Communication screening below cutoff at 31m checkup; Spanish household in West Jackson.',
-    lang: 'Spanish',
-    medicaid: true,
-    vehicle: true,
-    consent: true,
-    fastTrack: false,
-    channel: 'ehr_electronic_portal',
-  },
-  {
-    initials: 'Elijah T.',
-    age: 34,
-    geoid: '28151000600',
-    clinicId: 'SYN-PROV-MS-003',
-    hubId: 'SYN-PROV-MS-012',
-    clinician: 'Dr. Priya Nair, DO — River Delta Child Health',
-    domain: 'Social-Communication / Autism Screen',
-    notes: 'Positive autism screen at 34m; urgent 36-month cutoff window in Greenville.',
-    lang: 'English',
-    medicaid: true,
-    vehicle: false,
-    consent: false,
-    fastTrack: false,
-    channel: 'paper_fax',
-  },
-  {
-    initials: 'Linh N.',
-    age: 23,
-    geoid: '28089030104',
-    clinicId: 'SYN-PROV-MS-002',
-    hubId: 'SYN-PROV-MS-014',
-    clinician: 'Dr. Sarah Jenkins, NP — Central MS Child Screening',
-    domain: 'Gross/Fine Motor & Speech Delay',
-    notes: 'Delayed walking and fewer than 5 spoken words at 23m.',
-    lang: 'Vietnamese',
-    medicaid: false,
-    vehicle: true,
-    consent: true,
-    fastTrack: false,
-    channel: 'ehr_electronic_portal',
-  },
-  {
-    initials: 'Sofia M.',
-    age: 15,
-    geoid: '28083950300',
-    clinicId: 'SYN-PROV-MS-001',
-    hubId: 'SYN-PROV-MS-012',
-    clinician: 'Dr. Angela Vance, MD — Delta NICU Follow-Up Clinic',
-    domain: 'Global Developmental Delay / NICU Follow-Up',
-    notes: '27-week premature NICU graduate; automatic medical fast-track attached.',
-    lang: 'Spanish',
-    medicaid: true,
-    vehicle: false,
-    consent: true,
-    fastTrack: true,
-    channel: 'ehr_electronic_portal',
-  },
-  {
-    initials: 'Micah B.',
-    age: 29,
-    geoid: '28053950200',
-    clinicId: 'SYN-PROV-MS-001',
-    hubId: 'SYN-PROV-MS-012',
-    clinician: 'Dr. Darnell Brooks, MD — Humphreys Rural Health',
-    domain: 'Feeding & Adaptive Milestones',
-    notes: 'Feeding delay and expressive speech delay; no weekday family car.',
-    lang: 'English',
-    medicaid: true,
-    vehicle: false,
-    consent: false,
-    fastTrack: false,
-    channel: 'phone_voicemail',
-  },
-];
-
 function extractChildShortName(displayLabel: string): string {
   const match = displayLabel.match(/\(([^,)]+)/);
   if (match && match[1]) {
@@ -203,40 +107,21 @@ function extractChildShortName(displayLabel: string): string {
 }
 
 function defaultScreeningNotesForCase(c: CanonicalIntakeCase): string {
-  if (c.case_id === 'MS1037-2026-002') {
-    return 'Positive autism screen (score 8/20) at 34-month visit; limited 2-word phrases.';
+  if (c.raw_referral_form_text) {
+    const notesMatch = c.raw_referral_form_text.match(/NOTES\s*:\s*(.+)/i);
+    if (notesMatch?.[1]) return notesMatch[1].trim();
   }
-  if (c.case_id === 'MS1037-2026-003') {
-    return '28-week NICU graduate; motor and speech milestones below cutoff at 18 months.';
+  if (c.qualifying_medical_fast_track) {
+    return `${c.concern_domain} — qualifying medical/NICU fast-track attached at ${c.child_age_months} months.`;
   }
-  return 'Communication screening below cutoff at well-child visit (fewer than 10 spoken words).';
+  return `${c.concern_domain} screening below cutoff at ${c.child_age_months}-month visit.`;
 }
-
-const PRESET_FRIENDLY_LABELS: Record<
-  string,
-  { title: string; tooltip: string }
-> = {
-  'MS1037-2026-001': {
-    title: 'Mateo R. · 32m Rural Delta',
-    tooltip:
-      'Spanish-speaking Medicaid family in Bolivar County without a weekday car — needs bilingual center + scheduled ride.',
-  },
-  'MS1037-2026-002': {
-    title: 'Camila V. · 34m Urgent Cutoff',
-    tooltip:
-      '34-month-old autism screen in West Jackson — only ~61 days left before aging out of Part C at 36 months.',
-  },
-  'MS1037-2026-003': {
-    title: 'Jordan T. · 18m NICU Fast-Track',
-    tooltip:
-      'Premature NICU diagnosis attached — qualifies for direct 2-stop therapy placement in ~16 days.',
-  },
-};
 
 export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
   activeCase,
   routingData,
   liveProviders,
+  scenarios,
   submittedReceipts,
   onApplyPreset,
   onUpdateCase,
@@ -254,7 +139,9 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
     (p) => p.node_role === 'Part_C_Intake_Coordinator'
   );
   const msTracts = ACS_TRACTS_BY_STATE.MS;
-  const [randomCursor, setRandomCursor] = useState<number>(0);
+  const scenarioList =
+    scenarios && scenarios.length > 0 ? scenarios : SAMPLE_FORM_PRESETS;
+  const [isGeneratingSample, setIsGeneratingSample] = useState(false);
 
   const [formViewMode, setFormViewMode] = useState<'FORM_1037' | 'PACKET_PREVIEW'>(
     'FORM_1037'
@@ -411,54 +298,41 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
     setQualifyingFastTrack(false);
   };
 
-  const handleGenerateDynamicMsCase = () => {
-    const sample =
-      RANDOM_MS_CANDIDATES[randomCursor % RANDOM_MS_CANDIDATES.length];
-    const nextSeq = 210 + randomCursor;
-    setRandomCursor((c) => c + 1);
-    setIsBlankDraft(false);
+  const handleGenerateDynamicMsCase = async () => {
+    setIsGeneratingSample(true);
     setValidationErrors([]);
-    setFormViewMode('FORM_1037');
+    try {
+      const generated = await generateSampleIntakeCase('MS', coordinatorHubId);
+      const next = generated.intake_case;
+      setIsBlankDraft(false);
+      setFormViewMode('FORM_1037');
 
-    const newCaseId = `MS1037-2026-${nextSeq}`;
-    const countyName = MS_COUNTY_BY_TRACT[sample.geoid] ?? MS_COUNTIES[0];
-
-    setTrackingId(newCaseId);
-    setChildInitials(sample.initials);
-    setAgeInput(String(sample.age));
-    setMsCounty(countyName);
-    setTractGeoid(sample.geoid);
-    setOriginClinicId(sample.clinicId);
-    setCoordinatorHubId(sample.hubId);
-    setReferringClinician(sample.clinician);
-    setConcernDomain(sample.domain);
-    setScreeningNotes(sample.notes);
-    setHomeLanguage(sample.lang);
-    setInterpreterRequired(sample.lang !== 'English');
-    setMedicaidRequired(sample.medicaid);
-    setMedicaidVerified(sample.medicaid);
-    setHasVehicle(sample.vehicle);
-    setWrittenConsent(sample.consent);
-    setQualifyingFastTrack(sample.fastTrack);
-    setInboundChannel(sample.channel);
-
-    onUpdateCase({
-      ...activeCase,
-      case_id: newCaseId,
-      coordinator_hub_id: sample.hubId,
-      origin_clinic_id: sample.clinicId,
-      child_Display_Label: `${newCaseId} (${sample.initials}, ${sample.age}m — ${countyName})`,
-      child_age_months: sample.age,
-      concern_domain: sample.domain,
-      child_home_tract_geoid: sample.geoid,
-      medicaid_required: sample.medicaid,
-      primary_home_language: sample.lang,
-      has_vehicle: sample.vehicle,
-      inbound_channel: sample.channel,
-      written_eval_consent_obtained: sample.consent,
-      qualifying_medical_fast_track: sample.fastTrack,
-      referral_received_date: referralDate || '2026-12-08',
-    });
+      setTrackingId(next.case_id);
+      setChildInitials(extractChildShortName(next.child_Display_Label));
+      setAgeInput(String(next.child_age_months));
+      setMsCounty(
+        MS_COUNTY_BY_TRACT[next.child_home_tract_geoid] ??
+          generated.ms_county_name ??
+          MS_COUNTIES[0]
+      );
+      setTractGeoid(next.child_home_tract_geoid);
+      setOriginClinicId(next.origin_clinic_id);
+      setCoordinatorHubId(next.coordinator_hub_id);
+      setReferringClinician(generated.clinician_name);
+      setConcernDomain(next.concern_domain);
+      setScreeningNotes(generated.screening_notes);
+      setHomeLanguage(next.primary_home_language);
+      setInterpreterRequired(next.primary_home_language !== 'English');
+      setMedicaidRequired(next.medicaid_required);
+      setMedicaidVerified(next.medicaid_required);
+      setHasVehicle(next.has_vehicle);
+      setWrittenConsent(next.written_eval_consent_obtained);
+      setQualifyingFastTrack(next.qualifying_medical_fast_track);
+      setInboundChannel(next.inbound_channel);
+      onUpdateCase(next);
+    } finally {
+      setIsGeneratingSample(false);
+    }
   };
 
   const handleSubmitForm1037 = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -586,15 +460,16 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <HintTooltip
               position="bottom"
-              text="Generate a fresh realistic Mississippi referral with recalculated travel distances and clinic wait times."
+              text="Generate a fresh realistic Mississippi referral from the ADK agent with recalculated travel distances and clinic wait times."
             >
               <button
                 type="button"
+                disabled={isGeneratingSample}
                 onClick={handleGenerateDynamicMsCase}
-                className="h-9 px-3 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 text-xs font-semibold text-indigo-900 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                className="h-9 px-3 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 disabled:opacity-60 text-xs font-semibold text-indigo-900 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
               >
                 <Shuffle className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
-                <span>Randomize Case</span>
+                <span>{isGeneratingSample ? 'Generating...' : 'Randomize Case'}</span>
               </button>
             </HintTooltip>
 
@@ -624,22 +499,23 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
           <span className="text-xs font-medium text-slate-500">
             Sample Cases:
           </span>
-          {SAMPLE_FORM_PRESETS.map((preset) => {
+          {scenarioList.map((preset) => {
             const isSelected =
               !isBlankDraft && activeCase.case_id === preset.intake_case.case_id;
-            const friendlyMeta = PRESET_FRIENDLY_LABELS[
-              preset.intake_case.case_id
-            ] ?? {
-              title: preset.short_tag,
-              tooltip: preset.highlight_callout,
-            };
+            const title =
+              preset.short_tag ||
+              friendlyCaseName(
+                preset.intake_case.case_id,
+                preset.intake_case.child_Display_Label
+              );
+            const tooltip = preset.highlight_callout || preset.label;
 
             return (
               <HintTooltip
                 key={preset.preset_id}
                 position="bottom"
                 align="left"
-                text={friendlyMeta.tooltip}
+                text={tooltip}
               >
                 <button
                   type="button"
@@ -650,7 +526,7 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
                       : 'border-slate-200 bg-slate-50 hover:bg-white text-slate-700'
                   }`}
                 >
-                  {friendlyMeta.title}
+                  {title}
                 </button>
               </HintTooltip>
             );

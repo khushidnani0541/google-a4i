@@ -33,10 +33,14 @@ import {
 import {
   approveAndDispatchPathway,
   fetchAgentInsight,
+  fetchIntakeScenarios,
   fetchLiveProviders,
   fetchObservatoryData,
   fetchRoutingRecommendations,
+  getAdkActivitySnapshot,
   mutateProviderCapacity,
+  subscribeAdkActivity,
+  type AdkActivitySnapshot,
 } from './services/api';
 import {
   buildObservatoryDataset,
@@ -140,8 +144,27 @@ export default function App() {
     data: AgentInsight;
   } | null>(null);
 
+  const [adkActivity, setAdkActivity] = useState<AdkActivitySnapshot>(() =>
+    getAdkActivitySnapshot()
+  );
+
+  useEffect(() => {
+    return subscribeAdkActivity(setAdkActivity);
+  }, []);
+
+  const [sampleScenarios, setSampleScenarios] = useState<SampleFormPreset[]>(
+    () => SAMPLE_FORM_PRESETS
+  );
+
   useEffect(() => {
     let mounted = true;
+    if (
+      engineRouting.case_id === activeCase.case_id &&
+      engineRouting.agent_insight?.status === 'ready'
+    ) {
+      setAgentInsight({ key: insightKey, data: engineRouting.agent_insight });
+      return;
+    }
     setAgentInsight({
       key: insightKey,
       data: { status: 'loading', source: 'adk' },
@@ -153,7 +176,7 @@ export default function App() {
       mounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [insightKey]);
+  }, [insightKey, engineRouting.case_id, engineRouting.agent_insight?.status]);
 
   const routingData = useMemo<RoutingRecommendationResponse>(() => {
     const ins =
@@ -198,7 +221,7 @@ export default function App() {
     string | undefined
   >(undefined);
 
-  const [isChatOpen, setIsChatOpen] = useState<boolean>(true);
+  const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
 
   useEffect(() => {
     let mounted = true;
@@ -210,6 +233,11 @@ export default function App() {
     fetchObservatoryData('MS').then((obs) => {
       if (mounted) {
         setObservatoryData(obs);
+      }
+    });
+    fetchIntakeScenarios('MS').then((scenarios) => {
+      if (mounted && scenarios.length > 0) {
+        setSampleScenarios(scenarios);
       }
     });
     return () => {
@@ -365,6 +393,8 @@ export default function App() {
         liveProviders={liveProviders}
         isChatOpen={isChatOpen}
         onToggleChat={() => setIsChatOpen((v) => !v)}
+        isAgentThinking={adkActivity.isThinking}
+        agentThinkingLabel={adkActivity.activeLabel}
       />
 
       <div className="flex-1 flex flex-col lg:flex-row">
@@ -426,6 +456,7 @@ export default function App() {
               activeCase={activeCase}
               routingData={routingData}
               liveProviders={liveProviders}
+              scenarios={sampleScenarios}
               submittedReceipts={submittedReceipts}
               onApplyPreset={handleApplyPreset}
               onUpdateCase={setActiveCase}
@@ -462,6 +493,12 @@ export default function App() {
               newlyApprovedCases={newlyApprovedCases}
               onInspectHistoricalChain={setInspectedHistoricalChainId}
               onOpenCaseInRouting={handleOpenQueueCaseInRouting}
+              onWatchlistUpdated={(updated) =>
+                setObservatoryData((prev) => ({
+                  ...prev,
+                  active_watchlist: updated,
+                }))
+              }
             />
           )}
 

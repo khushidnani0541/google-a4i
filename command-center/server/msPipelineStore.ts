@@ -1,4 +1,5 @@
 import {
+  ACS_TRACTS_BY_STATE,
   buildDefaultIntakeForState,
   getInitialWatchlistForState,
   getProvidersForState,
@@ -27,15 +28,20 @@ import type {
   CareNode,
   ChatClarifyRequest,
   ChatClarifyResponse,
+  ConcernDomain,
+  GeneratedSampleCaseResponse,
+  HomeLanguage,
   ManualWhatIfRequest,
   ManualWhatIfResponse,
   MsdhForm1037SubmissionPayload,
   MsdhForm1037SubmissionReceipt,
+  NextStepActionResponse,
   ObservatoryDatasetResponse,
   PathwayRoute,
   ProviderCapacityMutationRequest,
   RegionalFixConfig,
   RegionalFixSimulationResult,
+  RescueCaseResponse,
   RoutingRecommendationResponse,
   StateCode,
 } from '../src/types/domain.ts';
@@ -61,11 +67,7 @@ export function getPipelineRuntimeConfig(): PipelineRuntimeConfig {
     bigqueryGraphName: (process.env.BIGQUERY_GRAPH_NAME || 'ReferralGraph').trim(),
     focusState: 'MS',
     bigqueryEnabled: process.env.BIGQUERY_ENABLED === 'true',
-    adkAgentPipelineUrl: (
-      process.env.ADK_AGENT_PIPELINE_URL ||
-      process.env.ADK_AGENT_URL ||
-      ''
-    )
+    adkAgentPipelineUrl: (process.env.ADK_AGENT_PIPELINE_URL || '')
       .trim()
       .replace(/\/+$/, ''),
     adkAgentApiKey: (process.env.ADK_AGENT_API_KEY || '').trim(),
@@ -593,4 +595,188 @@ export function computeLiveClarificationChat(
     req,
     getLiveProvidersForState(req.active_state)
   );
+}
+
+export function getLiveWatchlistForState(
+  stateCode: StateCode
+): ActiveInFlightCase[] {
+  return stateCode === 'MS'
+    ? liveMsWatchlist.map((w) => ({ ...w }))
+    : getInitialWatchlistForState(stateCode);
+}
+
+export function rescueCaseOnStore(
+  item: ActiveInFlightCase,
+  adkResult?: RescueCaseResponse | null
+): RescueCaseResponse {
+  const providers = getLiveProvidersForState(item.state_code);
+  let resolved: RescueCaseResponse;
+
+  if (adkResult) {
+    resolved = adkResult;
+  } else {
+    const tract =
+      ACS_TRACTS_BY_STATE[item.state_code]?.[0]?.census_tract_geoid ??
+      '28011950100';
+    const syntheticIntake: CanonicalIntakeCase = {
+      case_id: item.case_id,
+      state_code: item.state_code,
+      coordinator_hub_id: `SYN-PROV-${item.state_code}-012`,
+      origin_clinic_id: `SYN-PROV-${item.state_code}-001`,
+      child_Display_Label: item.case_id,
+      child_age_months: item.child_age_months,
+      concern_domain: item.concern_domain,
+      child_home_tract_geoid: tract,
+      medicaid_required: item.medicaid_required,
+      primary_home_language: item.primary_home_language,
+      has_vehicle: false,
+      inbound_channel: 'ehr_electronic_portal',
+      written_eval_consent_obtained: true,
+      qualifying_medical_fast_track: false,
+      referral_received_date: '2026-12-08',
+      raw_referral_form_text: '',
+    };
+    const rec = computeRoutingRecommendations(syntheticIntake, providers);
+    const best =
+      rec.recommended_paths.find((p) => p.is_recommended) ??
+      rec.recommended_paths[0];
+    const evalHub =
+      best?.nodes.find((n) => n.node_role === 'Multidisciplinary_Eval_Hub') ??
+      providers.find(
+        (p) =>
+          p.node_role === 'Multidisciplinary_Eval_Hub' &&
+          p.bilingual_services_listed &&
+          p.accepts_medicaid
+      ) ??
+      providers[0];
+    const targetDay = Math.min(
+      43,
+      Math.max(item.days_elapsed + 8, best?.total_expected_days ?? 34)
+    );
+    const saved = Math.max(4, item.projected_completion_day - targetDay);
+    resolved = {
+      case_id: item.case_id,
+      new_custodian_id: evalHub.provider_id,
+      new_custodian_name: evalHub.synthetic_organization_name,
+      new_projected_day: targetDay,
+      saved_days: saved,
+      status_summary: `Re-routed digitally to ${evalHub.synthetic_organization_name}; ${saved} days saved (On Track).`,
+      recommended_next_step: 'Confirm Therapy',
+      source: 'engine',
+    };
+  }
+
+  liveMsWatchlist = liveMsWatchlist.map((w) =>
+    w.case_id === item.case_id
+      ? {
+          ...w,
+          current_custodian_id: resolved.new_custodian_id,
+          current_custodian_name: resolved.new_custodian_name,
+          projected_completion_day: resolved.new_projected_day,
+          latest_case_update: resolved.status_summary,
+          recommended_next_step: resolved.recommended_next_step,
+        }
+      : w
+  );
+
+  return {
+    ...resolved,
+    updated_watchlist: getLiveWatchlistForState(item.state_code),
+  };
+}
+
+export function completeNextStepOnStore(
+  caseId: string,
+  recommendedStep: ActiveInFlightCase['recommended_next_step']
+): NextStepActionResponse {
+  const completedLabel = recommendedStep
+    .replace('Schedule NEMT Transport', 'Ride Booked')
+    .replace('Request Eval Consent', 'Consent Sent')
+    .replace('Request Consent', 'Consent Sent')
+    .replace('Confirm Therapy Slot', 'Therapy Locked')
+    .replace('Confirm Therapy', 'Therapy Locked')
+    .replace('Book Ride', 'Ride Booked');
+
+  liveMsWatchlist = liveMsWatchlist.map((w) =>
+    w.case_id === caseId
+      ? {
+          ...w,
+          latest_case_update: `${completedLabel} — handoff confirmed.`,
+          recommended_next_step: 'Confirm Therapy',
+        }
+      : w
+  );
+
+  return {
+    case_id: caseId,
+    completed_label: completedLabel,
+    updated_watchlist: getLiveWatchlistForState('MS'),
+  };
+}
+
+let serverSampleCursor = 400;
+const FALLBACK_CONCERNS: ConcernDomain[] = [
+  'Expressive Speech/Language',
+  'Social-Communication / Autism Screen',
+  'Gross/Fine Motor & Speech Delay',
+  'Global Developmental Delay / NICU Follow-Up',
+  'Feeding & Adaptive Milestones',
+];
+const FALLBACK_LANGS: HomeLanguage[] = ['Spanish', 'English', 'Vietnamese'];
+const FALLBACK_INITIALS = ['Camila V.', 'Elijah T.', 'Linh N.', 'Sofia M.', 'Micah B.'];
+
+export function buildServerSampleCase(
+  stateCode: StateCode,
+  coordinatorHubId: string
+): GeneratedSampleCaseResponse {
+  serverSampleCursor += 1;
+  const idx = serverSampleCursor;
+  const providers = getLiveProvidersForState(stateCode);
+  const clinics = providers.filter(
+    (p) => p.node_role === 'Screening_Pediatric_Clinic'
+  );
+  const hubs = providers.filter(
+    (p) => p.node_role === 'Part_C_Intake_Coordinator'
+  );
+  const tracts = ACS_TRACTS_BY_STATE[stateCode] ?? ACS_TRACTS_BY_STATE.MS;
+
+  const tract = tracts[idx % tracts.length];
+  const clinic = clinics[idx % Math.max(1, clinics.length)];
+  const hub =
+    hubs.find((h) => h.provider_id === coordinatorHubId) ??
+    hubs[idx % Math.max(1, hubs.length)];
+  const initials = FALLBACK_INITIALS[idx % FALLBACK_INITIALS.length];
+  const domain = FALLBACK_CONCERNS[idx % FALLBACK_CONCERNS.length];
+  const lang = FALLBACK_LANGS[idx % FALLBACK_LANGS.length];
+  const age = [15, 23, 29, 31, 34][idx % 5];
+  const fastTrack = domain === 'Global Developmental Delay / NICU Follow-Up';
+  const hasVehicle = tract.no_vehicle_rate < 0.12;
+  const caseId = `MS1037-2026-${serverSampleCursor}`;
+  const county = tract.tract_label.split('Tract')[0].trim() || 'Mississippi County';
+  const notes = `${domain} screening below cutoff at ${age}-month well-child check (${county}).`;
+
+  return {
+    intake_case: {
+      case_id: caseId,
+      state_code: stateCode,
+      coordinator_hub_id: hub?.provider_id ?? coordinatorHubId,
+      origin_clinic_id: clinic?.provider_id ?? 'SYN-PROV-MS-001',
+      child_Display_Label: `${caseId} (${initials}, ${age}m — ${county})`,
+      child_age_months: age,
+      concern_domain: domain,
+      child_home_tract_geoid: tract.census_tract_geoid,
+      medicaid_required: true,
+      primary_home_language: lang,
+      has_vehicle: hasVehicle,
+      inbound_channel: idx % 2 === 0 ? 'ehr_electronic_portal' : 'paper_fax',
+      written_eval_consent_obtained: idx % 2 === 0,
+      qualifying_medical_fast_track: fastTrack,
+      referral_received_date: '2026-12-08',
+      raw_referral_form_text: `MISSISSIPPI FIRST STEPS REFERRAL (${caseId})\nCHILD: ${initials} (${age} MONTHS) | TRACT: ${tract.census_tract_geoid}\nLANGUAGE: ${lang} | CONCERN: ${domain}\nNOTES: ${notes}`,
+    },
+    clinician_name: 'Dr. Angela Vance, MD — Pediatric Primary Care',
+    screening_notes: notes,
+    ms_county_name: county,
+    source: 'engine',
+  };
 }

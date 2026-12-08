@@ -1,12 +1,17 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   GitBranch,
   MapPin,
   ShieldCheck,
+  Sparkles,
   Table2,
 } from 'lucide-react';
-import type { ObservatoryDatasetResponse } from '../types/domain';
+import type {
+  AgentObservatoryAuditResponse,
+  ObservatoryDatasetResponse,
+} from '../types/domain';
+import { fetchAgentObservatoryAudit } from '../services/api';
 import { HintTooltip, InfoHint } from './HintTooltip';
 import {
   cleanOrgName,
@@ -24,31 +29,67 @@ interface Tab5EquityAndBounceAuditProps {
 export const Tab5EquityAndBounceAudit: React.FC<
   Tab5EquityAndBounceAuditProps
 > = ({ observatoryData }) => {
+  const [adkAudit, setAdkAudit] =
+    useState<AgentObservatoryAuditResponse | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchAgentObservatoryAudit(observatoryData.state_meta.state_code).then(
+      (res) => {
+        if (mounted) setAdkAudit(res);
+      }
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [observatoryData.state_meta.state_code]);
+
   return (
     <div className="space-y-5">
       {/* Clean Header */}
-      <div className="bg-white rounded-lg border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <h1 className="text-lg font-display font-bold text-slate-900">
-            Bottleneck Diagnosis &amp; Fairness Audit
-          </h1>
-          <InfoHint
+      <div className="bg-white rounded-lg border border-slate-200 px-5 py-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg font-display font-bold text-slate-900">
+              Bottleneck Diagnosis &amp; Fairness Audit
+            </h1>
+            <InfoHint
+              position="bottom"
+              align="left"
+              label="Bottleneck Diagnosis & Fairness Audit overview"
+              text="Compares single-clinic waitlist sorting against full multi-stop journey tracking to reveal upstream fax bottlenecks, followed by a post-routing fairness audit."
+            />
+          </div>
+          <HintTooltip
             position="bottom"
-            align="left"
-            label="Bottleneck Diagnosis & Fairness Audit overview"
-            text="Compares single-clinic waitlist sorting against full multi-stop journey tracking to reveal upstream fax bottlenecks, followed by a post-routing fairness audit."
-          />
+            align="right"
+            text="Race and ethnicity are strictly excluded from routing decisions and checked only afterward to verify fair wait times across communities."
+          >
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 cursor-help">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span>Fairness Audit Only — Race Never Used in Routing</span>
+            </span>
+          </HintTooltip>
         </div>
-        <HintTooltip
-          position="bottom"
-          align="right"
-          text="Race and ethnicity are strictly excluded from routing decisions and checked only afterward to verify fair wait times across communities."
-        >
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 cursor-help">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-            <span>Fairness Audit Only — Race Never Used in Routing</span>
-          </span>
-        </HintTooltip>
+
+        {adkAudit?.status === 'ready' && adkAudit.audit_summary && (
+          <div className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-700">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {humanizeDbProse(adkAudit.audit_summary)}
+              </span>
+            </div>
+            {adkAudit.bounce_hub_summary && (
+              <InfoHint
+                position="bottom"
+                align="right"
+                label="ADK bounce hub diagnosis"
+                text={humanizeDbProse(adkAudit.bounce_hub_summary)}
+              />
+            )}
+          </div>
+        )}
       </div>
 
       <LiveChartsPanel data={observatoryData} />

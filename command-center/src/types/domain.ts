@@ -273,6 +273,11 @@ export interface ManualWhatIfResponse {
   dropoff_delta_pct: number;
   predicted_bounce_triggered: boolean;
   predicted_bounce_explanation?: string;
+  agent_assessment?: {
+    summary: string;
+    source: 'adk' | 'engine';
+    tool_calls?: AgentToolCallBadge[];
+  };
 }
 
 export interface RegionalFixConfig {
@@ -298,6 +303,47 @@ export interface RegionalFixSimulationResult {
     chains_rescued: number;
     child_days_saved: number;
   }[];
+  agent_assessment?: {
+    summary: string;
+    source: 'adk' | 'engine';
+    tool_calls?: AgentToolCallBadge[];
+  };
+}
+
+export interface RescueCaseResponse {
+  case_id: string;
+  new_custodian_id: string;
+  new_custodian_name: string;
+  new_projected_day: number;
+  saved_days: number;
+  status_summary: string;
+  recommended_next_step: ActiveInFlightCase['recommended_next_step'];
+  source: 'adk' | 'engine';
+  tool_calls?: AgentToolCallBadge[];
+  updated_watchlist?: ActiveInFlightCase[];
+}
+
+export interface NextStepActionResponse {
+  case_id: string;
+  completed_label: string;
+  updated_watchlist?: ActiveInFlightCase[];
+}
+
+export interface GeneratedSampleCaseResponse {
+  intake_case: CanonicalIntakeCase;
+  clinician_name: string;
+  screening_notes: string;
+  ms_county_name: string;
+  source: 'adk' | 'engine';
+  tool_calls?: AgentToolCallBadge[];
+}
+
+export interface AgentObservatoryAuditResponse {
+  status: 'ready' | 'unavailable';
+  source: 'adk';
+  audit_summary?: string;
+  bounce_hub_summary?: string;
+  tool_calls?: AgentToolCallBadge[];
 }
 
 export interface ActiveInFlightCase {

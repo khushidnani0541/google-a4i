@@ -35,6 +35,7 @@ export const OfficialPathwayBriefModal: React.FC<
   OfficialPathwayBriefModalProps
 > = ({ isOpen, onClose, intakeCase, selectedPath, routingData }) => {
   const [copied, setCopied] = useState(false);
+  const [isDraftingNote, setIsDraftingNote] = useState(false);
   const [agentNote, setAgentNote] = useState<CaregiverBilingualNote | null>(
     null
   );
@@ -43,13 +44,18 @@ export const OfficialPathwayBriefModal: React.FC<
     if (!isOpen) return;
     let mounted = true;
     setAgentNote(null);
+    setIsDraftingNote(true);
     fetchAgentCaregiverNote(
       intakeCase,
       selectedPath,
       routingData.statutory_due_date
-    ).then((n) => {
-      if (mounted) setAgentNote(n);
-    });
+    )
+      .then((n) => {
+        if (mounted) setAgentNote(n);
+      })
+      .finally(() => {
+        if (mounted) setIsDraftingNote(false);
+      });
     return () => {
       mounted = false;
     };
@@ -222,7 +228,11 @@ Child: ${childAlias} (${intakeCase.child_age_months}m) | Language: ${intakeCase.
                 3. Family Action Note (English &amp; Español)
               </div>
               <span className="text-[11px] text-slate-500">
-                Plain-language text &amp; handout
+                {isDraftingNote
+                  ? 'Drafting bilingual note via ADK agent...'
+                  : agentNote
+                  ? 'Drafted by ADK agent'
+                  : 'Plain-language text & handout'}
               </span>
             </div>
 
