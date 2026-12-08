@@ -7,7 +7,6 @@ import {
   Table2,
 } from 'lucide-react';
 import { ObservatoryDatasetResponse } from '../types/domain';
-import { LiveChartsPanel } from './LiveCharts';
 
 interface Tab5EquityAndBounceAuditProps {
   observatoryData: ObservatoryDatasetResponse;
@@ -29,8 +28,6 @@ export const Tab5EquityAndBounceAudit: React.FC<
           Demonstrating why flat SQL waitlist rankings misdiagnose systemic bottlenecks compared to multi-hop ISO GQL traversal, followed by a strict post-output demographic fairness audit.
         </p>
       </div>
-
-      <LiveChartsPanel data={observatoryData} />
 
       {/* TOP SECTION: "Why Flat SQL Lies vs. Multi-Hop Graph Truth" */}
       <section
@@ -108,7 +105,7 @@ export const Tab5EquityAndBounceAudit: React.FC<
                   True Upstream Bounce Trigger + OSEP Capacity Ratio
                 </h2>
                 <p className="text-xs text-slate-700 mt-0.5">
-                  Exposes <code className="font-mono font-semibold">SYN-PROV-{stateCode}-012</code>: looks fast in SQL (5d wait, 23 queue) yet triggers <strong>9 of 11 (&gt;81%) downstream &gt;45d breaches</strong> via <code className="font-mono">paper_fax</code> mismatches!
+                  Exposes <code className="font-mono font-semibold">SYN-PROV-{stateCode}-012</code>: looks fast in SQL (6d wait, 29 queue) yet sits in <strong>7 of 11 breached chains (9 of 11 bounced through 3+ hops)</strong> via <code className="font-mono">paper_fax</code> mismatches! (Providers and referrals are 100% synthetic.)
                 </p>
               </div>
 
