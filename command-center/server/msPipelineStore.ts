@@ -53,13 +53,19 @@ export interface PipelineRuntimeConfig {
 
 export function getPipelineRuntimeConfig(): PipelineRuntimeConfig {
   return {
-    googleCloudProject: (process.env.GOOGLE_CLOUD_PROJECT || '').trim(),
+    googleCloudProject: (
+      process.env.GOOGLE_CLOUD_PROJECT || 'qwiklabs-gcp-00-099731dd22bf'
+    ).trim(),
     bigqueryDataset: (process.env.A4I_DATASET || 'a4i_early_intervention').trim(),
     bigqueryLocation: (process.env.BIGQUERY_LOCATION || 'US').trim(),
     bigqueryGraphName: (process.env.BIGQUERY_GRAPH_NAME || 'ReferralGraph').trim(),
     focusState: 'MS',
     bigqueryEnabled: process.env.BIGQUERY_ENABLED === 'true',
-    adkAgentPipelineUrl: (process.env.ADK_AGENT_PIPELINE_URL || '')
+    adkAgentPipelineUrl: (
+      process.env.ADK_AGENT_PIPELINE_URL ||
+      process.env.ADK_AGENT_URL ||
+      ''
+    )
       .trim()
       .replace(/\/+$/, ''),
     adkAgentApiKey: (process.env.ADK_AGENT_API_KEY || '').trim(),
@@ -93,9 +99,18 @@ function observatoryFor(
 export function installLiveBaseline(): boolean {
   const ds = getLiveDataset();
   if (!ds || ds.state !== 'MS' || ds.providers.length === 0) return false;
-  baselineProviders = ds.providers.map((p) => ({ ...p, supported_languages: [...p.supported_languages] }));
-  liveMsProviders = baselineProviders.map((p) => ({ ...p, supported_languages: [...p.supported_languages] }));
-  liveMsWatchlist = remapWatchlist(getInitialWatchlistForState('MS'), liveMsProviders);
+  baselineProviders = ds.providers.map((p) => ({
+    ...p,
+    supported_languages: [...p.supported_languages],
+  }));
+  liveMsProviders = baselineProviders.map((p) => ({
+    ...p,
+    supported_languages: [...p.supported_languages],
+  }));
+  liveMsWatchlist = remapWatchlist(
+    getInitialWatchlistForState('MS'),
+    liveMsProviders
+  );
   return true;
 }
 
@@ -233,12 +248,13 @@ export function mutateMsProviderCapacity(
   observatory: ObservatoryDatasetResponse;
 } {
   if (req.action === 'RESET_BASELINE') {
-    liveMsProviders = (baselineProviders ?? getProvidersForState('MS')).map((p) => ({
-      ...p,
-      supported_languages: [...p.supported_languages],
-    }));
+    liveMsProviders = (baselineProviders ?? getProvidersForState('MS')).map(
+      (p) => ({
+        ...p,
+        supported_languages: [...p.supported_languages],
+      })
+    );
   } else if (req.action === 'SURGE_DELTA_15') {
-    // Simulate a +15 referral surge across three evaluation hubs (live: the three busiest real hubs)
     const deltaHubIds = new Set(
       baselineProviders
         ? liveMsProviders
@@ -397,16 +413,16 @@ export function processForm1037Submission(
     current_custodian_role: 'Part_C_Intake_Coordinator',
     current_hop: 1,
     total_hops_planned: intakeCase.qualifying_medical_fast_track ? 2 : 3,
-    days_elapsed: 0,
-    days_remaining_to_45: 45,
+    days_elapsed: 1,
+    days_remaining_to_45: 44,
     projected_completion_day: primaryRoute.total_expected_days,
-    latest_case_update: `MSDH Form 1037 submitted (${receipt.receipt_id}); 45d clock started (${primaryRoute.total_expected_days}d est. via ${primaryRoute.option_code}).`,
+    latest_case_update: `Referral (${payload.child_initials_or_label.trim()}) verified; 45d clock started (${primaryRoute.total_expected_days}d est.).`,
     responsible_contact: coordNode.contact_title,
     recommended_next_step: intakeCase.written_eval_consent_obtained
       ? primaryRoute.transport_action_required
-        ? 'Schedule NEMT Transport'
-        : 'Confirm Therapy Slot'
-      : 'Request Eval Consent',
+        ? 'Book Ride'
+        : 'Confirm Therapy'
+      : 'Request Consent',
     is_newly_approved: true,
   };
 
@@ -553,7 +569,11 @@ export function computeLiveRegionalFixes(payload: {
 }): RegionalFixSimulationResult {
   return (
     liveRegionalFixes(payload) ??
-    evaluateRegionalFixes(payload.state_code, payload.coordinator_hub_id, payload.fixes)
+    evaluateRegionalFixes(
+      payload.state_code,
+      payload.coordinator_hub_id,
+      payload.fixes
+    )
   );
 }
 

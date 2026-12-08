@@ -77,14 +77,15 @@ The full-stack Express gateway (`server.ts` on Port `3000`, `"build": "vite buil
 
 | Variable | Provided By Team | Injected Into | Example / Default | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| `GOOGLE_CLOUD_PROJECT` | Data / Infra Team | ADK Service + Web App | `a4i-early-intervention-2026` | GCP Project hosting BigQuery dataset, reservation, and Cloud Run |
+| `GOOGLE_CLOUD_PROJECT` | Data / Infra Team | ADK Service + Web App | `qwiklabs-gcp-00-099731dd22bf` | GCP Project hosting BigQuery dataset, reservation, and Cloud Run |
 | `A4I_DATASET` | Data Team | ADK Service + Web App | `a4i_early_intervention` | Canonical BigQuery dataset hosting the 6 MS tables & `ReferralGraph` |
 | `BIGQUERY_LOCATION` | Data Team | ADK Service + Web App | `US` | Multi-region location for BigQuery jobs & Enterprise slot reservation |
 | `BIGQUERY_GRAPH_NAME` | Data Team | ADK Service + Web App | `ReferralGraph` | Property Graph identifier queried via ISO GQL |
 | `BIGQUERY_RESERVATION_ID` | Infra Team | Infra Provisioning CLI | `a4i-graph` | Zero-baseline autoscaling BigQuery Enterprise reservation (`0..50` slots) |
 | `FOCUS_STATE` | Data / Product Team | ADK Service + Web App | `MS` | Locks cohort & `MSDH Form 1037` validators to Mississippi (FIPS `"28"`) |
 | `BIGQUERY_ENABLED` | Infra / Data Team | Web App (`server.ts`) | `true` (`false` local fallback) | Enables direct BigQuery execution once service-account roles are bound |
-| `ADK_AGENT_PIPELINE_URL` | Agent Team | Web App (`server.ts`) | `https://ei-triage-agent-xyz-uc.a.run.app` | Upstream Python ADK Cloud Run base URL proxied by `server.ts` `/api/*` |
+| `ADK_AGENT_URL` | Agent Team | Web App (`server.ts`) | `https://a4i-agent-xyz-uc.a.run.app` | Upstream Cloud Run ADK `copilot` service URL called by `server/adkAgent.ts` |
+| `ADK_AGENT_PIPELINE_URL` | Agent Team | Web App (`server.ts`) | *(Optional FastAPI alias)* | Optional upstream FastAPI base URL proxied by `server.ts` `/api/*` |
 | `ADK_AGENT_API_KEY` | Agent / Infra Team | ADK Service + Web App | *(Secret Manager, optional)* | Optional service-to-service bearer key forwarded as `Authorization: Bearer` |
 | `GEMINI_API_KEY` | Infra Team | ADK Service + Web App | *(Secret Manager)* | Server-side Gemini API key (never exposed to browser bundle) |
 | `GEMINI_MODEL` | Agent Team | ADK Service | `gemini-2.5-flash` | Default Gemini model for fax OCR parsing & grounded Co-Pilot answers |

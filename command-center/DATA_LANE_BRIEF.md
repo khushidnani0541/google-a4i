@@ -143,7 +143,7 @@ After staging the 6 Mississippi tables and running `CREATE OR REPLACE PROPERTY G
 
 | Variable | Handed Off To | Expected Value / Format | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GOOGLE_CLOUD_PROJECT` | Agent, Infra, App Gateway | `a4i-early-intervention-2026` | GCP Project ID hosting the BigQuery dataset and `ReferralGraph` |
+| `GOOGLE_CLOUD_PROJECT` | Agent, Infra, App Gateway | `qwiklabs-gcp-00-099731dd22bf` | GCP Project ID hosting the BigQuery dataset and `ReferralGraph` |
 | `A4I_DATASET` | Agent, Infra, App Gateway | `a4i_early_intervention` | Canonical BigQuery dataset name containing the 6 MS tables |
 | `BIGQUERY_LOCATION` | Agent, Infra, App Gateway | `US` | BigQuery dataset multi-region location (must match `a4i-graph` Enterprise reservation) |
 | `BIGQUERY_GRAPH_NAME` | Agent, App Gateway | `ReferralGraph` | Exact BigQuery Property Graph name referenced in ISO GQL `GRAPH` / `GRAPH_TABLE` |

@@ -141,7 +141,7 @@ Set these in the Python ADK / FastAPI service environment:
 
 | Variable | Provided By | Example / Default | Purpose in Python ADK Service |
 | :--- | :--- | :--- | :--- |
-| `GOOGLE_CLOUD_PROJECT` | Data / Infra Team | `a4i-early-intervention-2026` | Target GCP project for BigQuery MCP & ISO GQL execution |
+| `GOOGLE_CLOUD_PROJECT` | Data / Infra Team | `qwiklabs-gcp-00-099731dd22bf` | Target GCP project for BigQuery MCP & ISO GQL execution |
 | `A4I_DATASET` | Data Team | `a4i_early_intervention` | Canonical BigQuery dataset hosting the 6 Mississippi tables |
 | `BIGQUERY_LOCATION` | Data Team | `US` | Multi-region location required for BigQuery & `ReferralGraph` jobs |
 | `BIGQUERY_GRAPH_NAME` | Data Team | `ReferralGraph` | Property graph name queried via `GRAPH` / `GRAPH_TABLE` |
@@ -154,6 +154,7 @@ Once the FastAPI / ADK Cloud Run service is deployed, hand these values to the A
 
 | Variable | Handed Off To | Example Value | How `server.ts` Uses It |
 | :--- | :--- | :--- | :--- |
-| `ADK_AGENT_PIPELINE_URL` | App Gateway / Infra | `https://ei-triage-agent-xyz-uc.a.run.app` | When set on the Web App container, `server.ts` proxies all `/api/*` requests directly to the live Python ADK pipeline (with zero browser CORS exposure) |
+| `ADK_AGENT_URL` | App Gateway / Infra | `https://a4i-agent-xyz-uc.a.run.app` | Upstream Cloud Run ADK `copilot` URL invoked by `server/adkAgent.ts` for chat, routing insight, and bilingual caregiver notes |
+| `ADK_AGENT_PIPELINE_URL` *(Optional)* | App Gateway / Infra | `https://ei-triage-agent-xyz-uc.a.run.app` | Optional upstream FastAPI URL proxied directly by `server.ts` `/api/*` |
 | `ADK_AGENT_API_KEY` *(Optional)* | App Gateway / Infra | *(Secret Manager)* | Optional shared bearer token; when set, `server.ts` attaches `Authorization: Bearer <ADK_AGENT_API_KEY>` and `X-API-Key` headers on upstream ADK calls |
 

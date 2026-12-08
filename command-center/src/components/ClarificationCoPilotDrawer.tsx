@@ -8,7 +8,7 @@ import {
   Send,
   X,
 } from 'lucide-react';
-import {
+import type {
   AgentToolCallBadge,
   CanonicalIntakeCase,
   ChatMessage,
@@ -17,6 +17,12 @@ import {
   StateCode,
 } from '../types/domain';
 import { sendClarificationChat } from '../services/api';
+import {
+  cleanOrgName,
+  friendlyCaseName,
+  humanizeDbProse,
+} from '../utils/uiAliases';
+import { HintTooltip } from './HintTooltip';
 
 interface ClarificationCoPilotDrawerProps {
   isOpen: boolean;
@@ -30,11 +36,17 @@ interface ClarificationCoPilotDrawerProps {
 }
 
 const QUICK_PROMPTS = [
-  'Why did you skip closer Eval Hubs for this toddler?',
-  "Why didn't you use ACS limited_english_rate?",
-  'Why does Coordinator 012 look healthy in SQL yet trigger so many breaches?',
-  'Summarize the counterfactual risk if sent by paper fax.',
+  'Why were closer evaluation centers skipped for this child?',
+  'Why use family home language instead of census estimates?',
+  'Why does Delta Intake Hub cause late cases despite a short wait?',
+  'What happens if we send this referral by paper fax?',
 ];
+
+function friendlyToolName(rawName: string): string {
+  if (rawName.includes('GQL')) return 'Multi-Stop Route Check';
+  if (rawName.includes('Spatial')) return 'Travel Distance Check';
+  return 'Neighborhood & Roster Lookup';
+}
 
 function ToolCallExpandable({ badge }: { badge: AgentToolCallBadge }) {
   const [expanded, setExpanded] = useState(false);
@@ -48,23 +60,29 @@ function ToolCallExpandable({ badge }: { badge: AgentToolCallBadge }) {
 
   return (
     <div className="rounded border border-slate-200 bg-slate-50 text-xs overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100 transition-colors cursor-pointer"
+      <HintTooltip
+        position="top"
+        text="Click to inspect the underlying database query."
+        className="w-full"
       >
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-indigo-800 truncate">
-          <Icon className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
-          <span className="truncate">{badge.tool_name}</span>
-        </span>
-        {expanded ? (
-          <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full px-2.5 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-indigo-800 truncate">
+            <Icon className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+            <span className="truncate">{friendlyToolName(badge.tool_name)}</span>
+          </span>
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" aria-hidden="true" />
+          )}
+        </button>
+      </HintTooltip>
       <div className="px-2.5 pb-1.5 text-[11px] text-slate-600">
-        {badge.summary}
+        {humanizeDbProse(badge.summary)}
       </div>
       {expanded && (
         <pre className="px-2.5 py-2 bg-slate-900 text-slate-100 font-mono text-[10px] overflow-x-auto leading-relaxed border-t border-slate-800">
@@ -75,26 +93,11 @@ function ToolCallExpandable({ badge }: { badge: AgentToolCallBadge }) {
   );
 }
 
-function renderInlineCode(text: string) {
-  return text.split(/(`[^`]+`)/g).map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return (
-        <code
-          key={idx}
-          className="font-mono text-[11px] bg-slate-100 text-indigo-900 px-1 py-0.5 rounded"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-}
-
 function renderSimpleMarkdown(md: string) {
-  return md.split('\n').map((line, i) => {
+  const cleaned = humanizeDbProse(md);
+  return cleaned.split('\n').map((line, i) => {
     if (!line.trim()) {
-      return <div key={i} className="h-2" />;
+      return <div key={i} className="h-1.5" />;
     }
     const tokens = line.split(/(\*\*[^*]+\*\*)/g);
     return (
@@ -103,11 +106,11 @@ function renderSimpleMarkdown(md: string) {
           if (tok.startsWith('**') && tok.endsWith('**')) {
             return (
               <strong key={j} className="font-semibold text-slate-950">
-                {renderInlineCode(tok.slice(2, -2))}
+                {tok.slice(2, -2).replace(/`/g, '')}
               </strong>
             );
           }
-          return <React.Fragment key={j}>{renderInlineCode(tok)}</React.Fragment>;
+          return <React.Fragment key={j}>{tok.replace(/`/g, '')}</React.Fragment>;
         })}
       </p>
     );
@@ -128,16 +131,23 @@ export const ClarificationCoPilotDrawer: React.FC<
 }) => {
   const [input, setInput] = useState('');
   const [isSending, setIsSending] = useState(false);
+
+  const childAlias = friendlyCaseName(
+    activeCase.case_id,
+    activeCase.child_Display_Label
+  );
+  const hubAlias = cleanOrgName(activeCoordinatorId, activeCoordinatorId);
+
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: 'welcome-1',
       role: 'assistant',
       timestamp: '09:34',
-      content: `Ready to assist **${activeCoordinatorId}** on **${activeCase.case_id}** (${activeCase.child_age_months}m, ${activeCase.primary_home_language}, GEOID \`"${activeCase.child_home_tract_geoid}"\`). Ask why specific Evaluation Hubs were skipped, how ISO GQL uncovers hidden bounce hubs, or inspect the SQL/GQL tool calls below.`,
+      content: `Ready to help with **${childAlias}** (${activeCase.child_age_months}m, ${activeCase.primary_home_language}). Pick a question above or ask why a specific clinic or route was selected.`,
       tool_calls: [
         {
           tool_name: 'ISO GQL ReferralGraph -{2,4}->',
-          summary: `Loaded ${activeState} ReferralGraph (2-to-4 hop candidate paths <=45d)`,
+          summary: 'Checked all 2-to-4 stop Mississippi care paths under 45 days.',
           gql_or_sql_preview: `GRAPH a4i_early_intervention.ReferralGraph
 MATCH (c:CareNode {state_code: '${activeState}'})-[h:ReferralHandoff]->{2,4}(v:CareNode)
 RETURN COUNT(*) AS candidate_multi_hop_chains;`,
@@ -188,9 +198,9 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
         {
           id: `err-${Date.now()}`,
           role: 'assistant',
-          content: `Unable to reach ADK endpoint: ${
+          content: `Unable to reach assistant service: ${
             err instanceof Error ? err.message : String(err)
-          }. Switch back to Mock Mode in Tab 6 if Cloud Run is offline.`,
+          }.`,
           timestamp: new Date().toTimeString().slice(0, 5),
         },
       ]);
@@ -202,16 +212,15 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
   return (
     <aside
       aria-label="Coordinator Clarification Co-Pilot"
-      className="w-full lg:w-96 shrink-0 bg-white border-l border-slate-200 flex flex-col h-[calc(100vh-6.25rem)] sticky top-[6.25rem]"
+      className="w-full lg:w-88 shrink-0 bg-white border-l border-slate-200 flex flex-col h-[calc(100vh-5.75rem)] sticky top-[5.75rem]"
     >
-      {/* Drawer Header */}
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-display font-bold text-slate-900">
-            Coordinator Clarification Co-Pilot
+            Routing Co-Pilot
           </h2>
           <p className="text-[11px] text-slate-500">
-            Context: {activeCase.case_id} · {activeState} · {activeCoordinatorId}
+            {childAlias} · {hubAlias}
           </p>
         </div>
         <button
@@ -224,10 +233,10 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
         </button>
       </div>
 
-      {/* 1-Click Quick Prompt Chips */}
+      {/* Quick Questions */}
       <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 space-y-1.5">
         <div className="text-[11px] font-semibold text-slate-600">
-          Quick Graph Reasoning Prompts:
+          Suggested Questions
         </div>
         <div className="flex flex-col gap-1.5">
           {QUICK_PROMPTS.map((prompt) => (
@@ -244,17 +253,17 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
         </div>
       </div>
 
-      {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      {/* Messages */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-3.5">
         {messages.map((m) => (
           <div
             key={m.id}
-            className={`space-y-2 ${
-              m.role === 'user' ? ' flex flex-col items-end' : ''
+            className={`space-y-1.5 ${
+              m.role === 'user' ? 'flex flex-col items-end' : ''
             }`}
           >
             <div className="text-[10px] text-slate-400 font-mono">
-              {m.role === 'user' ? 'Coordinator' : 'Part C Graph Co-Pilot'} · {m.timestamp}
+              {m.role === 'user' ? 'You' : 'Co-Pilot'} · {m.timestamp}
             </div>
             <div
               className={`rounded-lg p-3 space-y-1.5 max-w-full ${
@@ -270,13 +279,6 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
               )}
             </div>
 
-            {m.role === 'assistant' && m.source && (
-              <div className="text-[10px] font-semibold text-slate-500">
-                {m.source === 'adk' ? 'Answered by the ADK agent · Gemini + live ReferralGraph tools' : 'Answered by the built-in engine'}
-              </div>
-            )}
-
-            {/* Expandable Agent Tool-Call Execution Blocks */}
             {m.tool_calls && m.tool_calls.length > 0 && (
               <div className="space-y-1.5 w-full">
                 {m.tool_calls.map((tc, idx) => (
@@ -287,13 +289,11 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
           </div>
         ))}
         {isSending && (
-          <div className="text-xs text-slate-500 font-mono">
-            Asking the ADK agent: Gemini is running ReferralGraph ISO GQL tools (usually 15–30 s)...
-          </div>
+          <div className="text-xs text-slate-500">Checking routes...</div>
         )}
       </div>
 
-      {/* Chat Composer */}
+      {/* Composer */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -302,14 +302,14 @@ RETURN COUNT(*) AS candidate_multi_hop_chains;`,
         className="p-3 border-t border-slate-200 bg-white flex items-center gap-2"
       >
         <label htmlFor="copilot-chat-input" className="sr-only">
-          Ask Coordinator Co-Pilot a routing or bottleneck question
+          Ask Co-Pilot a routing question
         </label>
         <input
           id="copilot-chat-input"
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="Ask about hops, bounces, or SQL/GQL..."
+          placeholder="Ask about clinics, waits, or delays..."
           className="flex-1 h-9 rounded-lg border border-slate-300 px-3 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
         />
         <button

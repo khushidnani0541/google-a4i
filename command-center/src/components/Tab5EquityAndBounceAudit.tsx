@@ -6,7 +6,15 @@ import {
   ShieldCheck,
   Table2,
 } from 'lucide-react';
-import { ObservatoryDatasetResponse } from '../types/domain';
+import type { ObservatoryDatasetResponse } from '../types/domain';
+import { HintTooltip, InfoHint } from './HintTooltip';
+import {
+  cleanOrgName,
+  friendlyChannelLabel,
+  friendlyProviderTag,
+  friendlyTractName,
+  humanizeDbProse,
+} from '../utils/uiAliases';
 import { LiveChartsPanel } from './LiveCharts';
 
 interface Tab5EquityAndBounceAuditProps {
@@ -16,208 +24,238 @@ interface Tab5EquityAndBounceAuditProps {
 export const Tab5EquityAndBounceAudit: React.FC<
   Tab5EquityAndBounceAuditProps
 > = ({ observatoryData }) => {
-  const stateCode = observatoryData.state_meta.state_code;
-
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-lg border border-slate-200 p-5">
-        <h1 className="text-xl font-display font-bold text-slate-900">
-          Regional Bounce-Hub Diagnosis &amp; Post-Output Equity Audit ({observatoryData.state_meta.state_name})
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Demonstrating why flat SQL waitlist rankings misdiagnose systemic bottlenecks compared to multi-hop ISO GQL traversal, followed by a strict post-output demographic fairness audit.
-        </p>
+    <div className="space-y-5">
+      {/* Clean Header */}
+      <div className="bg-white rounded-lg border border-slate-200 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h1 className="text-lg font-display font-bold text-slate-900">
+            Bottleneck Diagnosis &amp; Fairness Audit
+          </h1>
+          <InfoHint
+            position="bottom"
+            align="left"
+            label="Bottleneck Diagnosis & Fairness Audit overview"
+            text="Compares single-clinic waitlist sorting against full multi-stop journey tracking to reveal upstream fax bottlenecks, followed by a post-routing fairness audit."
+          />
+        </div>
+        <HintTooltip
+          position="bottom"
+          align="right"
+          text="Race and ethnicity are strictly excluded from routing decisions and checked only afterward to verify fair wait times across communities."
+        >
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 cursor-help">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+            <span>Fairness Audit Only — Race Never Used in Routing</span>
+          </span>
+        </HintTooltip>
       </div>
 
       <LiveChartsPanel data={observatoryData} />
 
-      {/* TOP SECTION: "Why Flat SQL Lies vs. Multi-Hop Graph Truth" */}
+      {/* TOP SECTION: Standard Waitlist View vs. Full Referral Journey View */}
       <section
-        aria-label="Flat SQL versus Multi-Hop ISO GQL Comparison"
-        className="space-y-4"
+        aria-label="Waitlist View versus Full Journey Comparison"
+        className="grid grid-cols-1 2xl:grid-cols-2 gap-5 items-stretch"
       >
-        <div className="grid grid-cols-1 2xl:grid-cols-2 gap-6 items-stretch">
-          {/* LEFT TABLE: Naive Flat Waitlist Sort */}
-          <div className="bg-white rounded-lg border border-slate-200 flex flex-col justify-between overflow-hidden">
-            <div>
-              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50">
-                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-                  <Table2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
-                  <span>Naive Flat SQL Scan (ORDER BY active_waitlist_count DESC)</span>
-                </div>
-                <h2 className="text-base font-display font-bold text-slate-900 mt-0.5">
-                  Downstream Queue Symptoms Only
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Flat SQL blames saturated downstream Evaluation Hubs while completely hiding Coordinator <code className="font-mono">SYN-PROV-{stateCode}-012</code> (waitlist 23, internal wait 5d).
-                </p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600 bg-white">
-                      <th className="py-2.5 px-4">Eval Hub (CareNode)</th>
-                      <th className="py-2.5 px-3 text-right">Waitlist / Cap</th>
-                      <th className="py-2.5 px-3 text-right">Internal Wait</th>
-                      <th className="py-2.5 px-4">Capabilities &amp; SQL Symptom</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 text-xs tabular-nums">
-                    {observatoryData.flat_sql_waitlist_ranking.map((row) => (
-                      <tr key={row.provider_id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 align-top">
-                          <div className="font-mono font-bold text-slate-900 whitespace-nowrap">
-                            #{row.rank} {row.provider_id}
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            {row.synthetic_organization_name}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 align-top text-right font-mono font-bold text-rose-700 whitespace-nowrap">
-                          {row.active_waitlist_count} / {row.monthly_slot_capacity}
-                        </td>
-                        <td className="py-3 px-3 align-top text-right font-mono text-slate-900 whitespace-nowrap">
-                          {row.median_internal_wait_days}d
-                        </td>
-                        <td className="py-3 px-4 align-top text-[11px] text-slate-600">
-                          <div className="font-medium text-slate-800">
-                            {row.bilingual_services_listed ? 'Bilingual' : 'English-Only'} ·{' '}
-                            {row.accepts_medicaid ? 'Medicaid' : 'Commercial-Only'}
-                          </div>
-                          <div>{row.sql_symptom_note}</div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+        {/* LEFT TABLE: Standard Waitlist View */}
+        <div className="bg-white rounded-lg border border-slate-200 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Table2 className="w-4 h-4 text-slate-500" aria-hidden="true" />
+              <h2 className="text-sm font-display font-bold text-slate-900">
+                Standard Waitlist View (Misleading)
+              </h2>
             </div>
+            <InfoHint
+              position="bottom"
+              align="right"
+              text="Sorting clinics only by their own waitlist blames busy evaluation centers while hiding Delta Regional Intake Hub (which has only a 5-day internal wait)."
+            />
           </div>
 
-          {/* RIGHT TABLE: Multi-Hop ISO GQL Coordinator Impact */}
-          <div className="bg-white rounded-lg border border-indigo-300 flex flex-col justify-between overflow-hidden">
-            <div>
-              <div className="px-5 py-4 border-b border-indigo-200 bg-indigo-50/40">
-                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-800">
-                  <GitBranch className="w-4 h-4 text-indigo-700" aria-hidden="true" />
-                  <span>Multi-Hop ISO GQL Traversal (ReferralGraph -&#123;2,4&#125;-&gt;)</span>
-                </div>
-                <h2 className="text-base font-display font-bold text-slate-900 mt-0.5">
-                  True Upstream Bounce Trigger + OSEP Capacity Ratio
-                </h2>
-                <p className="text-xs text-slate-700 mt-0.5">
-                  Exposes <code className="font-mono font-semibold">SYN-PROV-{stateCode}-012</code>: looks fast in SQL (5d wait, 23 queue) yet triggers <strong>9 of 11 (&gt;81%) downstream &gt;45d breaches</strong> via <code className="font-mono">paper_fax</code> mismatches!
-                </p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600 bg-white">
-                      <th className="py-2.5 px-4">Coordinator Hub &amp; Agency</th>
-                      <th className="py-2.5 px-3 text-right">Own SQL Wait</th>
-                      <th className="py-2.5 px-3 text-right">Breaches Triggered</th>
-                      <th className="py-2.5 px-4">OSEP Capacity vs. Family Delays</th>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600 bg-white">
+                  <th className="py-2.5 px-3">Evaluation Center</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Waiting / Slots</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Own Wait</th>
+                  <th className="py-2.5 px-3">Services</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs tabular-nums">
+                {observatoryData.flat_sql_waitlist_ranking.map((row) => {
+                  const cleanName = cleanOrgName(
+                    row.synthetic_organization_name,
+                    row.provider_id
+                  );
+                  return (
+                    <tr key={row.provider_id} className="hover:bg-slate-50">
+                      <td className="py-3 px-3 align-top">
+                        <HintTooltip
+                          position="top"
+                          align="left"
+                          text={`${friendlyProviderTag(row.provider_id)} · ${humanizeDbProse(row.sql_symptom_note)}`}
+                        >
+                          <div className="font-semibold text-slate-900">
+                            #{row.rank} {cleanName}
+                          </div>
+                        </HintTooltip>
+                      </td>
+                      <td className="py-3 px-2.5 align-top text-right font-mono font-bold text-rose-700 whitespace-nowrap">
+                        {row.active_waitlist_count} / {row.monthly_slot_capacity}
+                      </td>
+                      <td className="py-3 px-2.5 align-top text-right font-mono text-slate-900 whitespace-nowrap">
+                        {row.median_internal_wait_days}d
+                      </td>
+                      <td className="py-3 px-3 align-top text-[11px] text-slate-700">
+                        {row.bilingual_services_listed ? 'Bilingual' : 'English-Only'} ·{' '}
+                        {row.accepts_medicaid ? 'Medicaid' : 'Private-Only'}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 text-xs tabular-nums">
-                    {observatoryData.graph_gql_coordinator_ranking.map((row) => (
-                      <tr
-                        key={row.coordinator_id}
-                        className={
-                          row.rank === 1 ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50'
-                        }
-                      >
-                        <td className="py-3.5 px-4 align-top">
-                          <div className="font-mono font-bold text-slate-900 whitespace-nowrap">
-                            #{row.rank} {row.coordinator_id}
-                          </div>
-                          <div className="text-[11px] text-slate-700 font-medium">
-                            {row.synthetic_organization_name}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500 whitespace-nowrap">
-                            Agency: {row.agency_id}
-                          </div>
-                        </td>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
 
-                        <td className="py-3.5 px-3 align-top text-right font-mono whitespace-nowrap">
-                          <div className="font-bold text-emerald-700">
-                            {row.median_internal_wait_days}d wait
-                          </div>
-                          <div className="text-[11px] text-slate-500">
-                            Queue: {row.active_waitlist_count}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-3 align-top text-right font-mono whitespace-nowrap">
-                          <div
-                            className={`text-sm font-bold ${
-                              row.breach_rate_pct > 50 ? 'text-rose-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {row.downstream_breaches_triggered} / {row.routed_chains_total}
-                          </div>
-                          <div className="text-[11px] text-slate-600">
-                            ({row.breach_rate_pct}% via {row.dominant_failure_channel})
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 align-top text-[11px] text-slate-700">
-                          <div className="font-mono font-semibold text-slate-900">
-                            {row.ifsp_delayed_capacity_count} Capacity vs. {row.ifsp_delayed_family_count} Family (~
-                            {(
-                              row.ifsp_delayed_capacity_count /
-                              Math.max(1, row.ifsp_delayed_family_count)
-                            ).toFixed(1)}
-                            :1)
-                          </div>
-                          <p className="mt-0.5 text-slate-600 leading-snug">
-                            {row.gql_root_cause}
-                          </p>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+        {/* RIGHT TABLE: Full Referral Journey View */}
+        <div className="bg-white rounded-lg border border-indigo-300 overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/40 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <GitBranch className="w-4 h-4 text-indigo-700" aria-hidden="true" />
+              <h2 className="text-sm font-display font-bold text-slate-900">
+                Full Referral Journey View (True Root Cause)
+              </h2>
             </div>
+            <InfoHint
+              position="bottom"
+              align="right"
+              text="Tracing all referral stops together exposes Delta Regional Intake Hub: despite a 5-day internal wait, its paper-fax mismatches trigger 9 of 11 late cases downstream."
+            />
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 text-[11px] font-semibold text-slate-600 bg-white">
+                  <th className="py-2.5 px-3">Intake Hub</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Own Wait</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Late Cases Triggered</th>
+                  <th className="py-2.5 px-3">System vs. Family Delay</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 text-xs tabular-nums">
+                {observatoryData.graph_gql_coordinator_ranking.map((row) => {
+                  const cleanHub = cleanOrgName(
+                    row.synthetic_organization_name,
+                    row.coordinator_id
+                  );
+                  const ratio = (
+                    row.ifsp_delayed_capacity_count /
+                    Math.max(1, row.ifsp_delayed_family_count)
+                  ).toFixed(1);
+
+                  return (
+                    <tr
+                      key={row.coordinator_id}
+                      className={
+                        row.rank === 1
+                          ? 'bg-rose-50/40 hover:bg-rose-50/70'
+                          : 'hover:bg-slate-50'
+                      }
+                    >
+                      <td className="py-3 px-3 align-top">
+                        <HintTooltip
+                          position="top"
+                          align="left"
+                          text={humanizeDbProse(row.gql_root_cause)}
+                        >
+                          <div className="font-semibold text-slate-900">
+                            #{row.rank} {cleanHub}
+                          </div>
+                        </HintTooltip>
+                        <div className="text-[11px] text-slate-500">
+                          {friendlyProviderTag(row.coordinator_id)}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-2.5 align-top text-right font-mono whitespace-nowrap">
+                        <div className="font-bold text-emerald-700">
+                          {row.median_internal_wait_days}d
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {row.active_waitlist_count} waiting
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-2.5 align-top text-right font-mono whitespace-nowrap">
+                        <div
+                          className={`text-sm font-bold ${
+                            row.breach_rate_pct > 50 ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {row.downstream_breaches_triggered} / {row.routed_chains_total}
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {row.breach_rate_pct}% via {friendlyChannelLabel(row.dominant_failure_channel)}
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 align-top text-[11px] text-slate-700">
+                        <HintTooltip
+                          position="top"
+                          align="right"
+                          text={`${row.ifsp_delayed_capacity_count} system/clinic capacity delays vs. ${row.ifsp_delayed_family_count} family-side delays.`}
+                        >
+                          <span className="font-mono font-semibold text-slate-900">
+                            {row.ifsp_delayed_capacity_count} System : {row.ifsp_delayed_family_count} Family ({ratio}x)
+                          </span>
+                        </HintTooltip>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
 
-      {/* BOTTOM SECTION: Post-Output Equity Audit & Spatial Access Deserts */}
+      {/* BOTTOM SECTION: Post-Routing Fairness Audit & Rural Travel Gaps */}
       <section
-        aria-label="Post-Output Equity Audit and Spatial Access Deserts"
-        className="bg-white rounded-lg border border-slate-200 p-5 space-y-6"
+        aria-label="Post-Routing Fairness Audit and Rural Travel Gaps"
+        className="bg-white rounded-lg border border-slate-200 p-5 space-y-5"
       >
-        <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1">
-              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" aria-hidden="true" />
-              <span>
-                Post-Output Audit Only — audit_* Demographic Shares Never Used in Routing
-              </span>
-            </div>
-            <h2 className="text-lg font-display font-bold text-slate-900 mt-2">
-              Post-Output Tract Equity Impact &amp; Spatial Access Deserts
+        <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200">
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-display font-bold text-slate-900">
+              Post-Routing Fairness Audit
             </h2>
-            <p className="text-xs text-slate-600 mt-0.5 max-w-3xl">
-              Evaluates who suffered &gt;45-day statutory breaches historically and confirms that capability- and wait-time-based graph routing restores sub-26-day access for high-poverty, car-free communities of color without taking race/ethnicity as a routing input.
-            </p>
+            <InfoHint
+              position="top"
+              align="left"
+              text="Shows who experienced >45-day delays under paper-fax routing and verifies that smart digital routing cuts wait times to ~25 days for high-poverty, car-free communities."
+            />
           </div>
         </div>
 
-        {/* Visual Mean Wait Days & Tract Disparity Bars */}
+        {/* 3 Clean Cohort Cards */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 tabular-nums">
           {observatoryData.equity_audit_cohorts.map((cohort) => {
             const isBreached = cohort.cohort_label.includes('Breached');
             const isAgent = cohort.cohort_label.includes('Agent');
+            const cleanCohortLabel = cohort.cohort_label
+              .replace('Historical Breached (>45d)', 'Old Late Cases (>45d)')
+              .replace('Historical Timely (<=45d)', 'Old On-Time Cases (<=45d)')
+              .replace('Agent Re-Routed Pathways', 'Smart-Routed Cases (New)');
+
             return (
               <div
                 key={cohort.cohort_label}
-                className={`rounded-lg border p-4 space-y-2 ${
+                className={`rounded-lg border p-3.5 space-y-2 ${
                   isAgent
                     ? 'border-indigo-600 bg-indigo-50/30'
                     : isBreached
@@ -227,23 +265,23 @@ export const Tab5EquityAndBounceAudit: React.FC<
               >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-bold text-slate-900">
-                    {cohort.cohort_label}
+                    {cleanCohortLabel}
                   </span>
                   <span className="font-mono text-slate-500">
-                    n={cohort.case_count}
+                    {cohort.case_count} kids
                   </span>
                 </div>
                 <div className="flex items-baseline justify-between">
-                  <span className="text-xs text-slate-600">Mean Days to IFSP:</span>
+                  <span className="text-xs text-slate-600">Avg Days to Care Plan:</span>
                   <span
                     className={`text-lg font-mono font-bold ${
                       isBreached ? 'text-rose-700' : 'text-emerald-700'
                     }`}
                   >
-                    {cohort.mean_days_to_ifsp} Days
+                    {cohort.mean_days_to_ifsp}d
                   </span>
                 </div>
-                <div className="h-2.5 w-full rounded bg-slate-200 overflow-hidden">
+                <div className="h-2 w-full rounded bg-slate-200 overflow-hidden">
                   <div
                     style={{
                       width: `${Math.min(100, (cohort.mean_days_to_ifsp / 80) * 100)}%`,
@@ -257,96 +295,102 @@ export const Tab5EquityAndBounceAudit: React.FC<
                     }`}
                   />
                 </div>
-                <div className="pt-1 flex items-center justify-between text-[11px] text-slate-600">
-                  <span>Tract Poverty: <strong>{cohort.mean_poverty_rate_pct}%</strong></span>
-                  <span>No-Vehicle: <strong>{cohort.mean_no_vehicle_rate_pct}%</strong></span>
+                <div className="pt-0.5 flex items-center justify-between text-[11px] text-slate-600">
+                  <span>Child Poverty: <strong>{cohort.mean_poverty_rate_pct}%</strong></span>
+                  <span>No Car: <strong>{cohort.mean_no_vehicle_rate_pct}%</strong></span>
                 </div>
               </div>
             );
           })}
         </div>
 
-        {/* Full Post-Output Demographic Share Table */}
+        {/* Clean Human-Alias Demographic Audit Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-y border-slate-200 text-[11px] font-semibold text-slate-600">
-                <th className="py-2.5 px-3">Cohort Group</th>
-                <th className="py-2.5 px-3 text-right">Mean IFSP Days</th>
-                <th className="py-2.5 px-3 text-right">poverty_rate</th>
-                <th className="py-2.5 px-3 text-right">no_vehicle_rate</th>
-                <th className="py-2.5 px-3 text-right">audit_black_share</th>
-                <th className="py-2.5 px-3 text-right">audit_hispanic_share</th>
-                <th className="py-2.5 px-3 text-right">audit_asian_share</th>
-                <th className="py-2.5 px-3 text-right">audit_indigenous_share</th>
-                <th className="py-2.5 px-3 text-right">audit_white_share</th>
+                <th className="py-2.5 px-3">Group</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Avg Days</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Child Poverty</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">No Car</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Black</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Hispanic</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Asian</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Indigenous</th>
+                <th className="py-2.5 px-2.5 text-right whitespace-nowrap">White</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-xs font-mono tabular-nums">
-              {observatoryData.equity_audit_cohorts.map((row) => (
-                <tr key={row.cohort_label} className="hover:bg-slate-50">
-                  <td className="py-3 px-3 font-sans font-semibold text-slate-900">
-                    {row.cohort_label}
-                  </td>
-                  <td
-                    className={`py-3 px-3 text-right font-bold ${
-                      row.mean_days_to_ifsp > 45 ? 'text-rose-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    {row.mean_days_to_ifsp}d
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-800">
-                    {row.mean_poverty_rate_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-800">
-                    {row.mean_no_vehicle_rate_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-700">
-                    {row.audit_black_share_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-700">
-                    {row.audit_hispanic_share_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-700">
-                    {row.audit_asian_share_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-700">
-                    {row.audit_indigenous_share_pct}%
-                  </td>
-                  <td className="py-3 px-3 text-right text-slate-700">
-                    {row.audit_white_share_pct}%
-                  </td>
-                </tr>
-              ))}
+              {observatoryData.equity_audit_cohorts.map((row) => {
+                const cleanCohortLabel = row.cohort_label
+                  .replace('Historical Breached (>45d)', 'Old Late Cases (>45d)')
+                  .replace('Historical Timely (<=45d)', 'Old On-Time Cases (<=45d)')
+                  .replace('Agent Re-Routed Pathways', 'Smart-Routed Cases (New)');
+
+                return (
+                  <tr key={row.cohort_label} className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-sans font-semibold text-slate-900">
+                      {cleanCohortLabel}
+                    </td>
+                    <td
+                      className={`py-2.5 px-2.5 text-right font-bold ${
+                        row.mean_days_to_ifsp > 45 ? 'text-rose-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {row.mean_days_to_ifsp}d
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-800">
+                      {row.mean_poverty_rate_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-800">
+                      {row.mean_no_vehicle_rate_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-700">
+                      {row.audit_black_share_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-700">
+                      {row.audit_hispanic_share_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-700">
+                      {row.audit_asian_share_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-700">
+                      {row.audit_indigenous_share_pct}%
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right text-slate-700">
+                      {row.audit_white_share_pct}%
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        {/* Spatial Access Deserts Table (ST_DISTANCE) */}
-        <div className="pt-4 border-t border-slate-200 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1.5 text-sm font-display font-bold text-slate-900">
-              <MapPin className="w-4 h-4 text-indigo-700" aria-hidden="true" />
-              <span>
-                Spatial Access Deserts — Under-5 Census Tracts Farthest from Bilingual Medicaid Eval Capacity (ST_DISTANCE)
-              </span>
-            </div>
-            <span className="text-xs font-mono text-slate-500">
-              Leading-Zero 11-Char GEOIDs Verified
-            </span>
+        {/* Rural Travel Gaps Table */}
+        <div className="pt-3 border-t border-slate-200 space-y-3">
+          <div className="flex items-center gap-2">
+            <MapPin className="w-4 h-4 text-indigo-700" aria-hidden="true" />
+            <h3 className="text-sm font-display font-bold text-slate-900">
+              Rural Travel Gaps to Bilingual Medicaid Centers
+            </h3>
+            <InfoHint
+              position="top"
+              align="left"
+              text="Communities more than 25 km from a bilingual Medicaid evaluation center automatically receive a scheduled Medicaid ride or mobile visit."
+            />
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-y border-slate-200 text-[11px] font-semibold text-slate-600">
-                  <th className="py-2.5 px-3">census_tract_geoid</th>
-                  <th className="py-2.5 px-3">Tract Description</th>
-                  <th className="py-2.5 px-3 text-right">Under-5 Count</th>
-                  <th className="py-2.5 px-3 text-right">Poverty Rate</th>
-                  <th className="py-2.5 px-3 text-right">Zero-Vehicle Rate</th>
-                  <th className="py-2.5 px-3 text-right">km_to_bilingual_medicaid_eval_hub</th>
-                  <th className="py-2.5 px-3">Mitigation Policy</th>
+                  <th className="py-2.5 px-3">Community</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Kids Under 5</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Child Poverty</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">No Car</th>
+                  <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Nearest Bilingual Center</th>
+                  <th className="py-2.5 px-3">Travel Support</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs tabular-nums">
@@ -354,23 +398,28 @@ export const Tab5EquityAndBounceAudit: React.FC<
                   const isDesert = t.km_to_bilingual_medicaid_eval_hub > 25;
                   return (
                     <tr key={t.census_tract_geoid} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-mono font-semibold text-indigo-800">
-                        &quot;{t.census_tract_geoid}&quot;
+                      <td className="py-2.5 px-3 font-semibold text-slate-900">
+                        <HintTooltip
+                          position="top"
+                          align="left"
+                          text={`Census Area ${t.census_tract_geoid} · ${t.tract_label}`}
+                        >
+                          <span>
+                            {friendlyTractName(t.census_tract_geoid, t.tract_label)}
+                          </span>
+                        </HintTooltip>
                       </td>
-                      <td className="py-2.5 px-3 text-slate-800">
-                        {t.tract_label}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono">
+                      <td className="py-2.5 px-2.5 text-right font-mono">
                         {t.children_under_5_count}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono">
+                      <td className="py-2.5 px-2.5 text-right font-mono">
                         {(t.poverty_rate * 100).toFixed(1)}%
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono">
+                      <td className="py-2.5 px-2.5 text-right font-mono">
                         {(t.no_vehicle_rate * 100).toFixed(1)}%
                       </td>
                       <td
-                        className={`py-2.5 px-3 text-right font-mono font-bold ${
+                        className={`py-2.5 px-2.5 text-right font-mono font-bold ${
                           isDesert ? 'text-rose-700' : 'text-emerald-700'
                         }`}
                       >
@@ -379,12 +428,12 @@ export const Tab5EquityAndBounceAudit: React.FC<
                       <td className="py-2.5 px-3 text-[11px]">
                         {isDesert ? (
                           <span className="font-semibold text-amber-800">
-                            Deploy Mobile Tele-Eval / Auto-Book Medicaid NEMT
+                            Book Medicaid Ride / Mobile Van
                           </span>
                         ) : (
                           <span className="text-emerald-700 inline-flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            Within 25 km Local Transit Zone
+                            Local (&lt;=25 km)
                           </span>
                         )}
                       </td>
