@@ -13,7 +13,10 @@ import type {
 const APP = (process.env.ADK_AGENT_APP || 'copilot').trim();
 const USER = 'command-center';
 
-const baseUrl = () => (process.env.ADK_AGENT_URL || '').trim().replace(/\/+$/, '');
+const baseUrl = () =>
+  (process.env.ADK_AGENT_URL || process.env.ADK_AGENT_PIPELINE_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
 export const isAdkAgentConfigured = (): boolean => baseUrl() !== '';
 export function adkAgentHost(): string | null {
   try {

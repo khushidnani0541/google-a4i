@@ -162,7 +162,7 @@ export function mapLog(r: Record<string, unknown>): LogRow {
 }
 
 export async function loadLiveDataset(): Promise<void> {
-  const project = (process.env.GOOGLE_CLOUD_PROJECT || '').trim() || undefined;
+  const project = (process.env.GOOGLE_CLOUD_PROJECT || 'qwiklabs-gcp-00-099731dd22bf').trim();
   const ds = (process.env.A4I_DATASET || 'a4i_early_intervention').trim();
   const graph = (process.env.BIGQUERY_GRAPH_NAME || 'ReferralGraph').trim();
   const location = (process.env.BIGQUERY_LOCATION || 'US').trim();

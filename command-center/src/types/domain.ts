@@ -317,7 +317,14 @@ export interface ActiveInFlightCase {
   projected_completion_day: number;
   latest_case_update: string;
   responsible_contact: string;
-  recommended_next_step: 'Request Eval Consent' | 'Escalate Stalled Fax' | 'Confirm Therapy Slot' | 'Schedule NEMT Transport';
+  recommended_next_step:
+    | 'Request Eval Consent'
+    | 'Request Consent'
+    | 'Escalate Stalled Fax'
+    | 'Confirm Therapy Slot'
+    | 'Confirm Therapy'
+    | 'Schedule NEMT Transport'
+    | 'Book Ride';
   is_newly_approved?: boolean;
 }
 
@@ -405,7 +412,6 @@ export interface ChatClarifyRequest {
 export interface ChatClarifyResponse {
   reply_markdown: string;
   tool_calls_executed: AgentToolCallBadge[];
-  /** 'adk' = answered by the deployed ADK agent (Gemini + ReferralGraph tools); 'engine' = built-in fallback */
   source?: 'adk' | 'engine';
 }
 

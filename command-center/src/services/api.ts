@@ -1,6 +1,6 @@
 import type {
-  ApprovePathwayDispatchResponse,
   AgentInsight,
+  ApprovePathwayDispatchResponse,
   CanonicalIntakeCase,
   CaregiverBilingualNote,
   CareNode,
@@ -38,19 +38,23 @@ export function getDataSource(): DataSource {
   return dataSource;
 }
 
-/** Fetch the live BigQuery tracts before first render; falls back to the built-in demo data. */
+/** Fetch live BigQuery tracts before first render; falls back cleanly to built-in demo data. */
 export async function bootstrapLiveDataset(): Promise<DataSource> {
   try {
     const res = await Promise.race([
-      apiRequest<{ source: DataSource; tracts: typeof ACS_TRACTS_BY_STATE.MS }>('/api/dataset/MS'),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 12000)),
+      apiRequest<{ source: DataSource; tracts: typeof ACS_TRACTS_BY_STATE.MS }>(
+        '/api/dataset/MS'
+      ),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 12000)
+      ),
     ]);
     if (res.source === 'bigquery' && res.tracts.length > 0) {
       ACS_TRACTS_BY_STATE.MS = res.tracts;
       dataSource = 'bigquery';
     }
   } catch {
-    /* keep demo data */
+    /* keep built-in data */
   }
   return dataSource;
 }
@@ -334,7 +338,6 @@ export async function fetchObservatoryData(
     try {
       return buildObservatoryDataset(stateCode, liveProviders);
     } catch {
-      // Live providers do not match the demo narrative's node IDs; use the built-in demo dataset.
       return buildObservatoryDataset(stateCode);
     }
   }
@@ -354,8 +357,9 @@ export async function sendClarificationChat(
   }
 }
 
-/** Slow (Gemini + graph tools). Returns an 'unavailable' insight instead of throwing. */
-export async function fetchAgentInsight(intakeCase: CanonicalIntakeCase): Promise<AgentInsight> {
+export async function fetchAgentInsight(
+  intakeCase: CanonicalIntakeCase
+): Promise<AgentInsight> {
   try {
     return await apiRequest<AgentInsight>('/api/routing/agent-insight', {
       method: 'POST',
@@ -372,10 +376,17 @@ export async function fetchAgentCaregiverNote(
   dueDate: string
 ): Promise<CaregiverBilingualNote | null> {
   try {
-    const res = await apiRequest<{ status: string; note?: CaregiverBilingualNote }>(
-      '/api/routing/agent-caregiver-note',
-      { method: 'POST', body: JSON.stringify({ intake_case: intakeCase, pathway, due_date: dueDate }) }
-    );
+    const res = await apiRequest<{
+      status: string;
+      note?: CaregiverBilingualNote;
+    }>('/api/routing/agent-caregiver-note', {
+      method: 'POST',
+      body: JSON.stringify({
+        intake_case: intakeCase,
+        pathway,
+        due_date: dueDate,
+      }),
+    });
     return res.status === 'ready' && res.note ? res.note : null;
   } catch {
     return null;
