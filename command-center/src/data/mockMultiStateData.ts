@@ -1101,7 +1101,7 @@ export function getInitialWatchlistForState(stateCode: StateCode): ActiveInFligh
   const eval102 = providers.find((p) => p.provider_id.endsWith('-102'))!;
   const vendor201 = providers.find((p) => p.provider_id.endsWith('-201'))!;
 
-  return [
+  const initialItems: ActiveInFlightCase[] = [
     {
       case_id: `ACT-${stateCode}-408`,
       state_code: stateCode,
@@ -1117,7 +1117,7 @@ export function getInitialWatchlistForState(stateCode: StateCode): ActiveInFligh
       days_elapsed: 37,
       days_remaining_to_45: 8,
       projected_completion_day: 54,
-      latest_case_update: 'Paper fax queued 14d; hub lacks Spanish SLP — high bounce risk',
+      latest_case_update: 'Paper fax queued 14d; center lacks Spanish speech team — high bounce risk',
       responsible_contact: eval101.contact_title,
       recommended_next_step: 'Escalate Stalled Fax',
     },
@@ -1174,9 +1174,37 @@ export function getInitialWatchlistForState(stateCode: StateCode): ActiveInFligh
       days_elapsed: 23,
       days_remaining_to_45: 22,
       projected_completion_day: 27,
-      latest_case_update: 'Evaluation complete; bilingual home-visit IFSP therapy slot ready to lock',
+      latest_case_update: 'Evaluation complete; bilingual home-visit therapy slot ready to lock',
       responsible_contact: vendor201.contact_title,
-      recommended_next_step: 'Confirm Therapy Slot',
+      recommended_next_step: 'Confirm Therapy',
     },
   ];
+
+  if (stateCode === 'MS') {
+    return [
+      {
+        case_id: 'MS1037-2026-001',
+        state_code: 'MS',
+        child_age_months: 32,
+        primary_home_language: 'Spanish',
+        medicaid_required: true,
+        concern_domain: 'Expressive Speech/Language',
+        current_custodian_id: coord.provider_id,
+        current_custodian_name: coord.synthetic_organization_name,
+        current_custodian_role: 'Part_C_Intake_Coordinator',
+        current_hop: 1,
+        total_hops_planned: 3,
+        days_elapsed: 1,
+        days_remaining_to_45: 44,
+        projected_completion_day: 27,
+        latest_case_update: 'Fresh referral (Mateo R.) verified; ready to approve bilingual route',
+        responsible_contact: coord.contact_title,
+        recommended_next_step: 'Request Consent',
+        is_newly_approved: true,
+      },
+      ...initialItems,
+    ];
+  }
+
+  return initialItems;
 }

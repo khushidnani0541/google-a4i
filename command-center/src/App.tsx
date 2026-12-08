@@ -12,8 +12,8 @@ import {
   Sliders,
 } from 'lucide-react';
 import type {
-  AgentInsight,
   ActiveInFlightCase,
+  AgentInsight,
   CanonicalIntakeCase,
   CareNode,
   ManualWhatIfResponse,
@@ -50,54 +50,61 @@ import { Tab3WhatIfSimulator } from './components/Tab3WhatIfSimulator';
 import { Tab4CaseObservatory } from './components/Tab4CaseObservatory';
 import { Tab5EquityAndBounceAudit } from './components/Tab5EquityAndBounceAudit';
 import { OfficialPathwayBriefModal } from './components/OfficialPathwayBriefModal';
+import { HintTooltip, InfoHint } from './components/HintTooltip';
+import { friendlyCaseName } from './utils/uiAliases';
 
 const SIDEBAR_TABS: {
   id: SidebarTabId;
   shortNum: string;
   label: string;
-  sublabel: string;
+  tooltip: string;
   Icon: React.ComponentType<{ className?: string }>;
 }[] = [
   {
     id: 'intake',
     shortNum: '01',
-    label: 'MSDH Form 1037 Intake',
-    sublabel: 'Official MS Form & 45d Clock',
+    label: 'Referral Intake',
+    tooltip:
+      'Scan a referral fax or submit a new Mississippi First Steps form to start the 45-day clock.',
     Icon: ClipboardCheck,
   },
   {
     id: 'routing',
     shortNum: '02',
-    label: 'Pathway Routing',
-    sublabel: 'Counterfactual & <=45d Routes',
+    label: 'Route Case',
+    tooltip:
+      'Compare scored under-45-day care paths against the blocked fax route and send bilingual family instructions.',
     Icon: GitFork,
   },
   {
     id: 'whatif',
     shortNum: '03',
-    label: 'What-If Simulator',
-    sublabel: 'Overrides & Live Queue Sandbox',
+    label: 'What-If Lab',
+    tooltip:
+      'Test clinic swaps, regional hub digitization, or live waitlist surges.',
     Icon: Sliders,
   },
   {
     id: 'observatory',
     shortNum: '04',
-    label: 'Case Observatory',
-    sublabel: 'Watchlist & Past Chains',
+    label: 'Case Queue',
+    tooltip:
+      'Monitor active toddlers in flight, rescue slipping referrals, and inspect past journeys.',
     Icon: Activity,
   },
   {
     id: 'equity',
     shortNum: '05',
-    label: 'Bounce & Equity Audit',
-    sublabel: 'Flat SQL vs GQL & Fairness',
+    label: 'Bottleneck & Equity',
+    tooltip:
+      'See why standard waitlist views miss upstream fax bottlenecks and verify post-routing fairness.',
     Icon: Scale,
   },
 ];
 
 export default function App() {
-  const activeState: StateCode = 'MS'; // Focused exclusively on critical priority state: Mississippi First Steps (FIPS "28")
-  const initialPreset = SAMPLE_FORM_PRESETS[0]; // MS Hero Case: MS1037-2026-001
+  const activeState: StateCode = 'MS';
+  const initialPreset = SAMPLE_FORM_PRESETS[0];
 
   const [activeTab, setActiveTab] = useState<SidebarTabId>('intake');
   const [activeCoordinatorId, setActiveCoordinatorId] = useState<string>(
@@ -115,12 +122,11 @@ export default function App() {
     MsdhForm1037SubmissionReceipt[]
   >([]);
 
-  const [engineRouting, setRoutingData] = useState<RoutingRecommendationResponse>(
-    () => computeRoutingRecommendations(initialPreset.intake_case)
-  );
+  const [engineRouting, setRoutingData] =
+    useState<RoutingRecommendationResponse>(() =>
+      computeRoutingRecommendations(initialPreset.intake_case)
+    );
 
-  // ADK agent cross-check (Gemini + ReferralGraph tools): slow, so it loads in the background and is merged
-  // into the engine's routing result when it arrives. Keyed by the fields the agent actually uses.
   const insightKey = [
     activeCase.state_code,
     activeCase.child_home_tract_geoid,
@@ -128,13 +134,18 @@ export default function App() {
     activeCase.medicaid_required,
     activeCase.coordinator_hub_id,
   ].join('|');
+
   const [agentInsight, setAgentInsight] = useState<{
     key: string;
     data: AgentInsight;
   } | null>(null);
+
   useEffect(() => {
     let mounted = true;
-    setAgentInsight({ key: insightKey, data: { status: 'loading', source: 'adk' } });
+    setAgentInsight({
+      key: insightKey,
+      data: { status: 'loading', source: 'adk' },
+    });
     fetchAgentInsight(activeCase).then((data) => {
       if (mounted) setAgentInsight({ key: insightKey, data });
     });
@@ -143,14 +154,20 @@ export default function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [insightKey]);
+
   const routingData = useMemo<RoutingRecommendationResponse>(() => {
-    const ins = agentInsight && agentInsight.key === insightKey ? agentInsight.data : undefined;
+    const ins =
+      agentInsight && agentInsight.key === insightKey
+        ? agentInsight.data
+        : undefined;
     if (!ins) return engineRouting;
     return {
       ...engineRouting,
       agent_insight: ins,
       regional_bounce_hub_warning:
-        ins.status === 'ready' && ins.hub_warning ? ins.hub_warning : engineRouting.regional_bounce_hub_warning,
+        ins.status === 'ready' && ins.hub_warning
+          ? ins.hub_warning
+          : engineRouting.regional_bounce_hub_warning,
     };
   }, [engineRouting, agentInsight, insightKey]);
 
@@ -183,7 +200,6 @@ export default function App() {
 
   const [isChatOpen, setIsChatOpen] = useState<boolean>(true);
 
-  // Hydrate initial live provider roster and observatory dataset from /api/*
   useEffect(() => {
     let mounted = true;
     fetchLiveProviders('MS').then((providers) => {
@@ -201,7 +217,6 @@ export default function App() {
     };
   }, []);
 
-  // Recompute dynamic ReferralGraph pathways whenever activeCase or liveProviders changes
   useEffect(() => {
     let mounted = true;
     fetchRoutingRecommendations(activeCase, liveProviders)
@@ -247,7 +262,6 @@ export default function App() {
     setWhatIfSeed({});
     setActiveTab('routing');
 
-    // Sync updated server watchlist and dynamic routing
     const [freshObs, freshRouting] = await Promise.all([
       fetchObservatoryData('MS', liveProviders),
       fetchRoutingRecommendations(submittedCase, liveProviders),
@@ -265,7 +279,6 @@ export default function App() {
       setRoutingData(dispatchRes.routing);
       setApprovedBriefPathway(pathway);
     } catch {
-      // Offline fallback if server unreachable
       setApprovedBriefPathway(pathway);
       const targetNode =
         pathway.nodes[2] ?? pathway.nodes[pathway.nodes.length - 1];
@@ -288,9 +301,9 @@ export default function App() {
         responsible_contact: targetNode.contact_title,
         recommended_next_step: activeCase.written_eval_consent_obtained
           ? pathway.transport_action_required
-            ? 'Schedule NEMT Transport'
-            : 'Confirm Therapy Slot'
-          : 'Request Eval Consent',
+            ? 'Book Ride'
+            : 'Confirm Therapy'
+          : 'Request Consent',
         is_newly_approved: true,
       };
       setNewlyApprovedCases((prev) => [
@@ -324,13 +337,27 @@ export default function App() {
     setActiveTab('whatif');
   };
 
+  const handleOpenQueueCaseInRouting = (item: ActiveInFlightCase) => {
+    const childAlias = friendlyCaseName(item.case_id);
+    setActiveCase((prev) => ({
+      ...prev,
+      case_id: item.case_id,
+      child_Display_Label: `${item.case_id} (${childAlias}, ${item.child_age_months}m)`,
+      child_age_months: item.child_age_months,
+      primary_home_language: item.primary_home_language,
+      medicaid_required: item.medicaid_required,
+      concern_domain: item.concern_domain,
+      written_eval_consent_obtained: true,
+    }));
+    setActiveTab('routing');
+  };
+
   const handleWhatIfResultChange = useCallback((res: ManualWhatIfResponse) => {
     setLatestWhatIfSummary(res);
   }, []);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      {/* Global Top Header (Always Visible — Focused on Mississippi First Steps) */}
       <TopGlobalHeader
         activeCoordinatorId={activeCoordinatorId}
         onSelectCoordinator={handleSelectCoordinator}
@@ -340,53 +367,55 @@ export default function App() {
         onToggleChat={() => setIsChatOpen((v) => !v)}
       />
 
-      {/* Main 3-Pane Workspace: 5 Clinical Left-Sidebar Tabs + Central Content + Right Collapsible Co-Pilot */}
       <div className="flex-1 flex flex-col lg:flex-row">
-        {/* Left Sidebar Navigation */}
+        {/* Clean Single-Line Left Sidebar Navigation with Tooltips */}
         <nav
-          aria-label="Primary Command Center Sections"
-          className="w-full lg:w-64 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-3 lg:sticky lg:top-[6.25rem] lg:h-[calc(100vh-6.25rem)] flex lg:flex-col justify-between overflow-x-auto"
+          aria-label="Primary Sections"
+          className="w-full lg:w-56 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-3 lg:sticky lg:top-[5.75rem] lg:h-[calc(100vh-5.75rem)] flex lg:flex-col justify-between overflow-x-auto lg:overflow-visible z-20"
         >
-          <div className="flex lg:flex-col gap-1.5 min-w-max lg:min-w-0">
-            {SIDEBAR_TABS.map(({ id, shortNum, label, sublabel, Icon }) => {
+          <div className="flex lg:flex-col gap-1 min-w-max lg:min-w-0">
+            {SIDEBAR_TABS.map(({ id, shortNum, label, tooltip, Icon }) => {
               const isActive = activeTab === id;
               return (
-                <button
+                <HintTooltip
                   key={id}
-                  type="button"
-                  onClick={() => setActiveTab(id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`text-left rounded-lg px-3 py-2.5 flex items-start gap-2.5 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-indigo-50 text-indigo-950 border border-indigo-200'
-                      : 'text-slate-700 hover:bg-slate-100 border border-transparent'
-                  }`}
+                  position="bottom"
+                  align="left"
+                  text={tooltip}
+                  className="w-full"
                 >
-                  <Icon
-                    className={`w-4 h-4 mt-0.5 shrink-0 ${
-                      isActive ? 'text-indigo-700' : 'text-slate-400'
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`w-full text-left rounded-lg px-3 py-2.5 flex items-center gap-2.5 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-indigo-50 text-indigo-950 border border-indigo-200'
+                        : 'text-slate-700 hover:bg-slate-100 border border-transparent'
                     }`}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold whitespace-nowrap">
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        isActive ? 'text-indigo-700' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="text-xs font-semibold whitespace-nowrap">
                       {shortNum}. {label}
-                    </div>
-                    <div className="hidden lg:block text-[11px] text-slate-500 truncate">
-                      {sublabel}
-                    </div>
-                  </div>
-                </button>
+                    </span>
+                  </button>
+                </HintTooltip>
               );
             })}
           </div>
 
-          <div className="hidden lg:block pt-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
-            <div className="font-semibold text-slate-700">
-              Mississippi Statutory Mandate
-            </div>
-            <p className="leading-snug">
-              IDEA Part C (34 CFR § 303.310) &amp; MSDH First Steps require Evaluation + Initial IFSP within <strong>45 calendar days</strong> of Form 1037 receipt.
-            </p>
+          <div className="hidden lg:flex items-center justify-between pt-3 border-t border-slate-200 text-xs text-slate-600">
+            <span className="font-medium">45-Day Care Plan Rule</span>
+            <InfoHint
+              position="top"
+              align="left"
+              label="45-day federal rule"
+              text="Federal IDEA Part C (34 CFR § 303.310) requires evaluation and an initial family service plan within 45 calendar days of referral receipt, before toddlers turn 36 months."
+            />
           </div>
         </nav>
 
@@ -432,6 +461,7 @@ export default function App() {
               observatoryData={observatoryData}
               newlyApprovedCases={newlyApprovedCases}
               onInspectHistoricalChain={setInspectedHistoricalChainId}
+              onOpenCaseInRouting={handleOpenQueueCaseInRouting}
             />
           )}
 
@@ -440,7 +470,6 @@ export default function App() {
           )}
         </main>
 
-        {/* Persistent Right-Hand Collapsible Drawer: Coordinator Clarification Co-Pilot */}
         <ClarificationCoPilotDrawer
           isOpen={isChatOpen}
           onClose={() => setIsChatOpen(false)}
@@ -453,7 +482,6 @@ export default function App() {
         />
       </div>
 
-      {/* Modal: Official 45-Day Pathway & Bottleneck Brief + Bilingual Caregiver Action Note */}
       {approvedBriefPathway && (
         <OfficialPathwayBriefModal
           isOpen={Boolean(approvedBriefPathway)}
