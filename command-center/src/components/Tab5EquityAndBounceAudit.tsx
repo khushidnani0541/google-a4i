@@ -70,7 +70,7 @@ export const Tab5EquityAndBounceAudit: React.FC<
             <InfoHint
               position="bottom"
               align="right"
-              text="Sorting clinics only by their own waitlist blames busy evaluation centers while hiding Delta Regional Intake Hub (which has only a 6-day internal wait)."
+              text="Sorting clinics only by their own waitlist blames busy evaluation centers while hiding Delta Regional Intake Hub (which has only a 5-day internal wait)."
             />
           </div>
 
@@ -133,7 +133,7 @@ export const Tab5EquityAndBounceAudit: React.FC<
             <InfoHint
               position="bottom"
               align="right"
-              text="Tracing all referral stops together exposes Delta Regional Intake Hub: despite a 6-day internal wait, its paper-fax mismatches appear in 7 of 11 late cases (9 of 11 bounced through 3+ hops). Providers and referrals are 100% synthetic."
+              text="Tracing all referral stops together exposes Delta Regional Intake Hub: despite a 5-day internal wait, its paper-fax mismatches trigger 9 of 11 late cases downstream."
             />
           </div>
 
