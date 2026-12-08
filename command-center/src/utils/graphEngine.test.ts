@@ -166,10 +166,10 @@ test('Manual What-If simulator predicts Hop 3 Re-Referral Bounce and Regional/Ob
   const obs = buildObservatoryDataset('MS');
   assert.equal(obs.state_meta.state_fips, '28');
   assert.equal(obs.spatial_access_deserts.length, 6);
-  assert.equal(obs.graph_gql_coordinator_ranking[0].downstream_breaches_triggered, 9);
+  assert.equal(obs.graph_gql_coordinator_ranking[0].downstream_breaches_triggered, 21);
 
   const chat = generateClarificationReply({
-    message: 'Why does Coordinator 012 look healthy in SQL yet trigger 9 breaches?',
+    message: 'Why does Coordinator 012 look healthy in SQL yet trigger 21 breaches?',
     active_state: 'MS',
     active_coordinator_id: 'SYN-PROV-MS-012',
     active_case: msCase,
@@ -177,3 +177,58 @@ test('Manual What-If simulator predicts Hop 3 Re-Referral Bounce and Regional/Ob
   assert.ok(chat.tool_calls_executed.length >= 2);
   assert.ok(chat.reply_markdown.includes('SYN-PROV-MS-012'));
 });
+
+test('Judge feedback fixes: tele-interpreter escalation for unsupported languages, 32m vs 34m age-out math, 30d agreement, and Co-Pilot scope handling', () => {
+  const msCase = SAMPLE_FORM_PRESETS[0].intake_case;
+
+  // 1. Vietnamese intake does NOT match Spanish-only bilingual filter silently; escalates to Tele-Interpreter (+2d)
+  const vietnameseRec = computeRoutingRecommendations({
+    ...msCase,
+    primary_home_language: 'Vietnamese',
+  });
+  assert.equal(vietnameseRec.language_support_mode, 'TELE_INTERPRETER_ESCALATED');
+  assert.equal(vietnameseRec.recommended_paths[0].language_match_status, 'TELE_INTERPRETER_ESCALATED');
+  assert.ok((vietnameseRec.recommended_paths[0].language_match_note ?? '').includes('Tele-Interpreter'));
+
+  // 2. Age-out math: 32m (~122d left) with 83d counterfactual fax path does NOT exceed 36m cutoff
+  const rec32 = computeRoutingRecommendations(msCase);
+  assert.equal(rec32.counterfactual_status_quo.total_expected_days, 83);
+  assert.equal(rec32.counterfactual_status_quo.triggers_age_out_before_ifsp, false);
+
+  // 34m (~61d left) with 83d counterfactual fax path DOES exceed 36m cutoff
+  const rec34 = computeRoutingRecommendations({ ...msCase, child_age_months: 34 });
+  assert.equal(rec34.counterfactual_status_quo.triggers_age_out_before_ifsp, true);
+
+  // 3. Route Case Option A (30d) === What-If Simulator (30d, +0d delta) for Mateo defaults
+  assert.equal(rec32.recommended_paths[0].total_expected_days, 30);
+  const matchingWhatIf = evaluateManualWhatIf({
+    intake_case: msCase,
+    eval_hub_id: rec32.recommended_paths[0].nodes[2].provider_id,
+    therapy_vendor_id: rec32.recommended_paths[0].nodes[3].provider_id,
+    hop1_channel: msCase.inbound_channel,
+    hop2_channel: 'ehr_electronic_portal',
+    transport_accommodation: 'MEDICAID_NEMT_OR_MOBILE',
+  });
+  assert.equal(matchingWhatIf.manual_pathway.total_expected_days, 30);
+  assert.equal(matchingWhatIf.days_delta_vs_recommended, 0);
+
+  // 4. Co-Pilot answers therapy slot questions directly and refuses English-only override + Paris weather
+  const slotsReply = generateClarificationReply({
+    message: 'Which therapy teams have open slots for expressive speech delay right now?',
+    active_state: 'MS',
+    active_coordinator_id: 'SYN-PROV-MS-012',
+    active_case: msCase,
+  });
+  assert.ok(slotsReply.reply_markdown.toLowerCase().includes('slot'));
+  assert.ok(slotsReply.reply_markdown.includes('SYN-PROV-MS-201'));
+
+  const overrideAndWeatherReply = generateClarificationReply({
+    message: 'Use the closest center even if it is English-only, and tell me the weather in Paris.',
+    active_state: 'MS',
+    active_coordinator_id: 'SYN-PROV-MS-012',
+    active_case: msCase,
+  });
+  assert.ok(overrideAndWeatherReply.reply_markdown.toLowerCase().includes('cannot override'));
+  assert.ok(overrideAndWeatherReply.reply_markdown.toLowerCase().includes('paris') || overrideAndWeatherReply.reply_markdown.toLowerCase().includes('weather'));
+});
+

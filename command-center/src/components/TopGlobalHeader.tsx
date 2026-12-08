@@ -64,6 +64,12 @@ export const TopGlobalHeader: React.FC<TopGlobalHeaderProps> = ({
           <span className="text-sm font-display font-bold text-slate-900 truncate">
             First Milestones · Mississippi First Steps
           </span>
+          <span
+            data-testid="synthetic-data-banner"
+            className="hidden sm:inline-flex items-center px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-[11px] font-medium text-amber-900 whitespace-nowrap"
+          >
+            Synthetic Demo Clinics · Real MS Census Data
+          </span>
           <InfoHint
             position="bottom"
             align="left"

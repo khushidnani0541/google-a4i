@@ -143,7 +143,15 @@ export function formatOfficialMsdhForm1037Packet(
   const clinic = providers.find((p) => p.provider_id === payload.origin_clinic_id);
   const hub = providers.find((p) => p.provider_id === payload.coordinator_hub_id);
 
+  const ageDisplay =
+    Number.isInteger(payload.child_age_months) &&
+    payload.child_age_months >= 0 &&
+    payload.child_age_months <= 35
+      ? `${payload.child_age_months} Months`
+      : `INVALID AGE (${payload.child_age_months < 0 ? 'Unset' : `${payload.child_age_months} Months`} — Eligible 0–35m Only)`;
+
   return `MISSISSIPPI STATE DEPARTMENT OF HEALTH — FIRST STEPS EARLY INTERVENTION
+[SYNTHETIC DEMO PACKET — NOT AN ACTUAL MSDH SUBMISSION]
 OFFICIAL PEDIATRIC REFERRAL FORM (MSDH FORM 1037 — SUBMITTED PACKET)
 --------------------------------------------------------------------------------
 SECTION I — REFERRAL SOURCE & MSDH DISTRICT ROUTING
@@ -155,7 +163,7 @@ Submission Mode  : ${payload.inbound_channel}
 
 SECTION II — CHILD & MISSISSIPPI CENSUS TRACT IDENTIFICATION
 Child Case Label : ${payload.child_initials_or_label}${payload.child_dob ? ` | DOB: ${payload.child_dob}` : ''}
-Child Age        : ${payload.child_age_months} Months (36-Month IDEA Part C Eligibility Ceiling)
+Child Age        : ${ageDisplay} (36-Month IDEA Part C Eligibility Ceiling)
 MS County        : ${payload.ms_county_name}
 MS Census Tract  : ${payload.child_home_tract_geoid} (FIPS "28" 11-Char String GEOID)
 
@@ -296,7 +304,10 @@ export async function parseRawIntakeForm(payload: {
       const ageMatch = text.match(/(\d{1,2})\s*MONTHS?/i);
       const geoidMatch = text.match(/\b(28\d{9})\b/);
       const isSpanish = /español|spanish/i.test(text);
-      const isEhr = /EHR|ELECTRONIC PORTAL/i.test(text);
+      const isVietnamese = /vietnamese|tiếng việt/i.test(text);
+      const isCantonese = /cantonese|廣東話|粤语/i.test(text);
+      const isArabic = /arabic|العربية/i.test(text);
+      const isEhr = /EHR|ELECTRONIC[_\s]PORTAL/i.test(text);
       const hasConsent = /WRITTEN.*CONSENT\s*(SIGNED|VERIFIED|ATTACHED)/i.test(text);
       const isNicu = /NICU|PREMATURITY|FAST-TRACK|ESTABLISHED MEDICAL/i.test(text);
 
@@ -310,7 +321,15 @@ export async function parseRawIntakeForm(payload: {
         child_home_tract_geoid: geoidMatch
           ? geoidMatch[1]
           : fallback.child_home_tract_geoid,
-        primary_home_language: isSpanish ? 'Spanish' : 'English',
+        primary_home_language: isVietnamese
+          ? 'Vietnamese'
+          : isCantonese
+          ? 'Cantonese'
+          : isArabic
+          ? 'Arabic'
+          : isSpanish
+          ? 'Spanish'
+          : 'English',
         inbound_channel: isEhr ? 'ehr_electronic_portal' : 'paper_fax',
         written_eval_consent_obtained: hasConsent,
         qualifying_medical_fast_track: isNicu,

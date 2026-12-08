@@ -144,7 +144,12 @@ export const PathwayChain: React.FC<PathwayChainProps> = ({ pathway }) => {
                         <span className="truncate">
                           {node.accepts_medicaid ? 'Medicaid' : 'Private'}
                           {' · '}
-                          {node.bilingual_services_listed ? 'Bilingual' : 'English'}
+                          {node.bilingual_services_listed &&
+                          node.supported_languages.some((l) => l !== 'English')
+                            ? node.supported_languages
+                                .filter((l) => l !== 'English')
+                                .join('/')
+                            : 'English Only'}
                         </span>
                       </div>
                     </div>

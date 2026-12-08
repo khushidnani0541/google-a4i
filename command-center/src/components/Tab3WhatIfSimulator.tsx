@@ -26,6 +26,7 @@ import {
 } from '../services/api';
 import {
   attachDynamicSpatialDistances,
+  evaluateManualWhatIf,
   resolveTractForCase,
 } from '../utils/graphEngine';
 import { PathwayChain } from './PathwayChain';
@@ -93,7 +94,7 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
       : vendors[0].provider_id
   );
   const [hop1Channel, setHop1Channel] = useState<TransmissionChannel>(
-    'ehr_electronic_portal'
+    activeCase.inbound_channel
   );
   const [hop2Channel, setHop2Channel] = useState<TransmissionChannel>(
     'ehr_electronic_portal'
@@ -117,28 +118,37 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
   const [isMutatingCapacity, setIsMutatingCapacity] = useState(false);
 
   useEffect(() => {
+    setHop1Channel(activeCase.inbound_channel);
+    setHop2Channel('ehr_electronic_portal');
     if (initialEvalHubId && initialEvalHubId.includes(`-${activeState}-`)) {
       setEvalHubId(initialEvalHubId);
     }
     if (initialVendorId && initialVendorId.includes(`-${activeState}-`)) {
       setVendorId(initialVendorId);
     }
-  }, [activeState, initialEvalHubId, initialVendorId]);
+  }, [
+    activeState,
+    activeCase.case_id,
+    activeCase.inbound_channel,
+    initialEvalHubId,
+    initialVendorId,
+  ]);
 
   useEffect(() => {
     if (studioMode !== 'CASE_OVERRIDE') return;
     let active = true;
-    simulateManualWhatIf(
-      {
-        intake_case: activeCase,
-        eval_hub_id: evalHubId,
-        therapy_vendor_id: vendorId,
-        hop1_channel: hop1Channel,
-        hop2_channel: hop2Channel,
-        transport_accommodation: transportAccommodation,
-      },
-      liveProviders
-    ).then((res) => {
+    const reqPayload = {
+      intake_case: activeCase,
+      eval_hub_id: evalHubId,
+      therapy_vendor_id: vendorId,
+      hop1_channel: hop1Channel,
+      hop2_channel: hop2Channel,
+      transport_accommodation: transportAccommodation,
+    };
+    const instant = evaluateManualWhatIf(reqPayload, liveProviders);
+    setManualResult(instant);
+    onWhatIfResultChange(instant);
+    simulateManualWhatIf(reqPayload, liveProviders).then((res) => {
       if (active) {
         setManualResult(res);
         onWhatIfResultChange(res);
@@ -334,11 +344,20 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
                     onChange={(e) => setEvalHubId(e.target.value)}
                     className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   >
-                    {evalHubs.map((hub) => (
-                      <option key={hub.provider_id} value={hub.provider_id}>
-                        {cleanOrgName(hub.synthetic_organization_name, hub.provider_id)} ({hub.median_internal_wait_days}d wait · {hub.bilingual_services_listed ? 'Bilingual' : 'English-Only'} · {hub.accepts_medicaid ? 'Medicaid' : 'Private-Only'} · {hub.distance_km.toFixed(1)} km)
-                      </option>
-                    ))}
+                    {evalHubs.map((hub) => {
+                      const nonEng = hub.supported_languages.filter(
+                        (l) => l !== 'English'
+                      );
+                      const langText =
+                        hub.bilingual_services_listed && nonEng.length > 0
+                          ? `English/${nonEng.join('/')}`
+                          : 'English-Only';
+                      return (
+                        <option key={hub.provider_id} value={hub.provider_id}>
+                          {cleanOrgName(hub.synthetic_organization_name, hub.provider_id)} ({hub.median_internal_wait_days}d wait · {langText} · {hub.accepts_medicaid ? 'Medicaid' : 'Private-Only'} · {hub.distance_km.toFixed(1)} km)
+                        </option>
+                      );
+                    })}
                   </select>
                 </HintTooltip>
               </div>
@@ -393,8 +412,8 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
                     className="w-full h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                   >
                     <option value="ehr_electronic_portal">Digital Portal (+2d)</option>
-                    <option value="phone_voicemail">Phone Call (+6d)</option>
-                    <option value="paper_fax">Paper Fax (+10d)</option>
+                    <option value="phone_voicemail">Phone Call (+4d OCR)</option>
+                    <option value="paper_fax">Paper Fax (+5d OCR)</option>
                   </select>
                 </HintTooltip>
               </div>
@@ -549,12 +568,14 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
               </div>
             </div>
 
-            {manualResult.agent_assessment?.source === 'adk' && (
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2.5 text-xs text-slate-800 flex items-center gap-2">
-                <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
-                <span>{humanizeDbProse(manualResult.agent_assessment.summary)}</span>
-              </div>
-            )}
+            {(manualResult.agent_assessment?.source === 'adk' ||
+              manualResult.agent_assessment?.source === 'gemini') &&
+              manualResult.agent_assessment.summary && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3.5 py-2.5 text-xs text-slate-800 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                  <span>{humanizeDbProse(manualResult.agent_assessment.summary)}</span>
+                </div>
+              )}
 
             {manualResult.predicted_bounce_triggered && (
               <div className="rounded-lg border border-rose-300 bg-rose-100/80 px-3.5 py-2.5 text-xs text-rose-950 flex items-center justify-between gap-2.5">
@@ -734,12 +755,14 @@ export const Tab3WhatIfSimulator: React.FC<Tab3WhatIfSimulatorProps> = ({
               </div>
             </div>
 
-            {regionalResult.agent_assessment?.source === 'adk' && (
-              <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3 py-2.5 text-xs text-slate-800 flex items-center gap-2">
-                <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
-                <span>{humanizeDbProse(regionalResult.agent_assessment.summary)}</span>
-              </div>
-            )}
+            {(regionalResult.agent_assessment?.source === 'adk' ||
+              regionalResult.agent_assessment?.source === 'gemini') &&
+              regionalResult.agent_assessment.summary && (
+                <div className="rounded-lg border border-indigo-200 bg-indigo-50/40 px-3 py-2.5 text-xs text-slate-800 flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                  <span>{humanizeDbProse(regionalResult.agent_assessment.summary)}</span>
+                </div>
+              )}
 
             <div className="space-y-2 pt-2 border-t border-slate-100">
               {regionalResult.intervention_breakdown.map((item, idx) => (

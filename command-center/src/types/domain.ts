@@ -133,6 +133,8 @@ export interface PathwayRoute {
   triggers_age_out_before_ifsp: boolean;
   transport_action_required: boolean;
   transport_recommendation?: string;
+  language_match_status?: 'NATIVE_MATCH' | 'TELE_INTERPRETER_ESCALATED';
+  language_match_note?: string;
   why_selected_summary: string;
 }
 
@@ -225,10 +227,10 @@ export interface PipelineExecutionMetadata {
   stages: PipelineStageTrace[];
 }
 
-/** Cross-check written by the deployed ADK agent (Gemini + live ReferralGraph tools). */
+/** Cross-check written by the deployed ADK agent or Gemini coordinator. */
 export interface AgentInsight {
   status: 'loading' | 'ready' | 'unavailable';
-  source: 'adk';
+  source: 'adk' | 'gemini';
   hub_warning?: string;
   route_summary?: string;
   tool_calls?: AgentToolCallBadge[];
@@ -236,6 +238,7 @@ export interface AgentInsight {
 
 export interface RoutingRecommendationResponse {
   agent_insight?: AgentInsight;
+  language_support_mode?: 'ENGLISH' | 'NATIVE_BILINGUAL' | 'TELE_INTERPRETER_ESCALATED';
   case_id: string;
   state_code: StateCode;
   statutory_due_date: string;
@@ -275,7 +278,7 @@ export interface ManualWhatIfResponse {
   predicted_bounce_explanation?: string;
   agent_assessment?: {
     summary: string;
-    source: 'adk' | 'engine';
+    source: 'adk' | 'gemini' | 'engine';
     tool_calls?: AgentToolCallBadge[];
   };
 }
@@ -305,7 +308,7 @@ export interface RegionalFixSimulationResult {
   }[];
   agent_assessment?: {
     summary: string;
-    source: 'adk' | 'engine';
+    source: 'adk' | 'gemini' | 'engine';
     tool_calls?: AgentToolCallBadge[];
   };
 }
@@ -318,7 +321,7 @@ export interface RescueCaseResponse {
   saved_days: number;
   status_summary: string;
   recommended_next_step: ActiveInFlightCase['recommended_next_step'];
-  source: 'adk' | 'engine';
+  source: 'adk' | 'gemini' | 'engine';
   tool_calls?: AgentToolCallBadge[];
   updated_watchlist?: ActiveInFlightCase[];
 }
@@ -334,13 +337,13 @@ export interface GeneratedSampleCaseResponse {
   clinician_name: string;
   screening_notes: string;
   ms_county_name: string;
-  source: 'adk' | 'engine';
+  source: 'adk' | 'gemini' | 'engine';
   tool_calls?: AgentToolCallBadge[];
 }
 
 export interface AgentObservatoryAuditResponse {
   status: 'ready' | 'unavailable';
-  source: 'adk';
+  source: 'adk' | 'gemini';
   audit_summary?: string;
   bounce_hub_summary?: string;
   tool_calls?: AgentToolCallBadge[];
@@ -458,12 +461,12 @@ export interface ChatClarifyRequest {
 export interface ChatClarifyResponse {
   reply_markdown: string;
   tool_calls_executed: AgentToolCallBadge[];
-  source?: 'adk' | 'engine';
+  source?: 'adk' | 'gemini' | 'engine';
 }
 
 export interface ChatMessage {
   id: string;
-  source?: 'adk' | 'engine';
+  source?: 'adk' | 'gemini' | 'engine';
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;

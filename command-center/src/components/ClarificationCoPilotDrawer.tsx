@@ -264,7 +264,14 @@ export const ClarificationCoPilotDrawer: React.FC<
             }`}
           >
             <div className="text-[10px] text-slate-400 font-mono">
-              {m.role === 'user' ? 'You' : 'Co-Pilot'} · {m.timestamp}
+              {m.role === 'user'
+                ? 'You'
+                : m.source === 'gemini'
+                ? 'Co-Pilot · Gemini'
+                : m.source === 'adk'
+                ? 'Co-Pilot · ADK'
+                : 'Co-Pilot'}{' '}
+              · {m.timestamp}
             </div>
             <div
               className={`rounded-lg p-3 space-y-1.5 max-w-full ${

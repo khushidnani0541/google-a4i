@@ -131,6 +131,7 @@ export function formatServerMsdhForm1037Packet(
   );
 
   return `MISSISSIPPI STATE DEPARTMENT OF HEALTH — FIRST STEPS EARLY INTERVENTION
+[SYNTHETIC DEMO PACKET — NOT AN ACTUAL MSDH SUBMISSION]
 OFFICIAL PEDIATRIC REFERRAL FORM (MSDH FORM 1037 — SUBMITTED PACKET)
 --------------------------------------------------------------------------------
 SECTION I — REFERRAL SOURCE & MSDH DISTRICT ROUTING
@@ -446,7 +447,9 @@ export function parseRawMsIntakeText(payload: {
   const ageMatch = text.match(/(\d{1,2})\s*MONTHS?/i);
   const geoidMatch = text.match(/\b(28\d{9})\b/);
   const isSpanish = /español|spanish/i.test(text);
-  const isVietnamese = /vietnamese/i.test(text);
+  const isVietnamese = /vietnamese|tiếng việt/i.test(text);
+  const isCantonese = /cantonese|廣東話|粤语/i.test(text);
+  const isArabic = /arabic|العربية/i.test(text);
   const isEhr = /EHR|ELECTRONIC[_\s]PORTAL/i.test(text);
   const hasConsent = /WRITTEN.*CONSENT\s*(SIGNED|VERIFIED|ATTACHED)/i.test(text);
   const isNicu = /NICU|PREMATURITY|FAST-TRACK|ESTABLISHED MEDICAL/i.test(text);
@@ -464,6 +467,10 @@ export function parseRawMsIntakeText(payload: {
       : fallback.child_home_tract_geoid,
     primary_home_language: isVietnamese
       ? 'Vietnamese'
+      : isCantonese
+      ? 'Cantonese'
+      : isArabic
+      ? 'Arabic'
       : isSpanish
       ? 'Spanish'
       : 'English',

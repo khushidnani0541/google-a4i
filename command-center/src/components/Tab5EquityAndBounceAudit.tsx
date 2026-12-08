@@ -151,7 +151,7 @@ export const Tab5EquityAndBounceAudit: React.FC<
                         {row.median_internal_wait_days}d
                       </td>
                       <td className="py-3 px-3 align-top text-[11px] text-slate-700">
-                        {row.bilingual_services_listed ? 'Bilingual' : 'English-Only'} ·{' '}
+                        {row.bilingual_services_listed ? 'English/Spanish' : 'English-Only'} ·{' '}
                         {row.accepts_medicaid ? 'Medicaid' : 'Private-Only'}
                       </td>
                     </tr>
@@ -174,7 +174,7 @@ export const Tab5EquityAndBounceAudit: React.FC<
             <InfoHint
               position="bottom"
               align="right"
-              text="Tracing all referral stops together exposes Delta Regional Intake Hub: despite a 5-day internal wait, its paper-fax mismatches trigger 9 of 11 late cases downstream."
+              text="Tracing all referral stops together exposes Delta Regional Intake Hub: despite a 5-day internal wait, its paper-fax mismatches trigger 21 of 26 late cases downstream (out of 44 total cohort cases)."
             />
           </div>
 

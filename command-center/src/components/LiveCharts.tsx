@@ -333,7 +333,7 @@ export const ChainDaysChart: React.FC<{ data: ObservatoryDatasetResponse }> = ({
         </text>
       </svg>
       <p className="text-xs text-slate-600 mt-1">
-        {breached} of {chains.length} journeys ({Math.round((100 * breached) / chains.length)}%) exceeded 45 days. Teal = on time, red = late.
+        {breached} of {chains.length} highlighted sample traces ({Math.round((100 * breached) / chains.length)}%) exceeded 45 days (full cohort: 26 of 44 late). Teal = on time, red = late.
       </p>
     </div>
   );
@@ -402,21 +402,21 @@ export const EquityCohortChart: React.FC<{ data: ObservatoryDatasetResponse }> =
 export const LiveChartsPanel: React.FC<{ data: ObservatoryDatasetResponse }> = ({ data }) => (
   <div className="space-y-5">
     <Card
-      title="Live Referral Network"
-      note="Every clinic-to-clinic handoff across loaded referral journeys. Red lines show re-referral bounces; hover any dot to isolate its connections."
+      title="Live Referral Network (5 Highlighted Traces)"
+      note="Shows handoffs from 5 representative historical traces across the 44-child cohort. Red lines show re-referral bounces; hover any dot to isolate its connections."
     >
       <LiveReferralNetwork data={data} />
     </Card>
     <div className="grid grid-cols-1 2xl:grid-cols-2 gap-5">
       <Card
         title="Own Wait vs. Downstream Late Cases"
-        note="Grey bar shows each intake hub's own internal wait; red/amber bar shows how many >45-day late journeys pass through it."
+        note="Grey bar shows each intake hub's own internal wait; red/amber bar shows how many >45-day late journeys pass through it (21/26 + 5/18 = 26/44 late)."
       >
         <HubBreachChart data={data} />
       </Card>
       <Card
-        title="Days to Care Plan Distribution"
-        note="Counts past journeys by total days to care plan against the 45-day federal limit."
+        title="Days to Care Plan (5 Highlighted Traces)"
+        note="Plots total days to care plan for 5 representative sample traces from the 44-child cohort against the 45-day federal limit."
       >
         <ChainDaysChart data={data} />
       </Card>

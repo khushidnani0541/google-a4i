@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   AlertOctagon,
+  AlertTriangle,
   Car,
   Check,
   CheckCircle2,
@@ -79,12 +80,23 @@ export const Tab2PathwayRouting: React.FC<Tab2PathwayRoutingProps> = ({
               <HintTooltip
                 position="bottom"
                 align="left"
-                text="Only clinics matching the family's home language are eligible."
+                text={
+                  routingData.language_support_mode === 'TELE_INTERPRETER_ESCALATED'
+                    ? `Local clinics staff English/Spanish teams only — ${activeCase.primary_home_language} uses a certified Medical Tele-Interpreter (+2d setup).`
+                    : "Only clinics matching the family's home language are eligible."
+                }
               >
-                <span className="inline-flex items-center gap-1 text-emerald-800 cursor-default">
-                  <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
-                  <span>{activeCase.primary_home_language}</span>
-                </span>
+                {routingData.language_support_mode === 'TELE_INTERPRETER_ESCALATED' ? (
+                  <span className="inline-flex items-center gap-1 text-amber-800 cursor-default">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                    <span>{activeCase.primary_home_language} · Tele-Interpreter (+2d)</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-emerald-800 cursor-default">
+                    <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                    <span>{activeCase.primary_home_language}</span>
+                  </span>
+                )}
               </HintTooltip>
 
               <span className="text-slate-300" aria-hidden="true">·</span>
@@ -314,12 +326,16 @@ export const Tab2PathwayRouting: React.FC<Tab2PathwayRoutingProps> = ({
                 className="w-full"
               >
                 <div
-                  className={`w-full rounded-lg border p-3.5 flex flex-col justify-between bg-white ${
-                    route.is_recommended ? 'border-indigo-600' : 'border-slate-200'
+                  className={`w-full min-w-0 rounded-lg border p-3.5 flex flex-col justify-between bg-white ${
+                    route.is_recommended
+                      ? 'border-indigo-600'
+                      : route.is_conditional_fast_track
+                      ? 'border-amber-200 bg-amber-50/20'
+                      : 'border-slate-200'
                   }`}
                 >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                       <span
                         className={`font-semibold ${
                           route.is_recommended
@@ -331,34 +347,51 @@ export const Tab2PathwayRouting: React.FC<Tab2PathwayRoutingProps> = ({
                       >
                         Score {score} · {route.total_expected_days}d
                       </span>
-                      <span className="font-mono text-emerald-700 font-semibold tabular-nums">
-                        Saves {route.days_saved_vs_counterfactual}d
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          route.is_conditional_fast_track && !route.is_recommended
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {route.is_conditional_fast_track && !route.is_recommended
+                          ? 'NICU-Only · Ineligible'
+                          : `Saves ${route.days_saved_vs_counterfactual}d`}
                       </span>
                     </div>
                     <h3 className="text-sm font-display font-bold text-slate-900 leading-snug">
                       {humanizeDbProse(route.title)}
                     </h3>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      {route.option_code === 'OPTION_A'
+                        ? `Fastest Eligible (${Math.abs(route.days_vs_45_limit)}d margin)${route.transport_action_required ? ' · Free Ride' : ''}`
+                        : route.option_code === 'OPTION_B'
+                        ? `Closest (${route.max_travel_km.toFixed(1)} km · ${Math.abs(route.days_vs_45_limit)}d margin)`
+                        : route.is_recommended
+                        ? 'NICU Fast-Track Qualified · Direct Start'
+                        : 'Requires NICU Diagnosis (Ineligible Here)'}
+                    </p>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs tabular-nums text-slate-600">
-                    <span>
-                      Stops:{' '}
+                  <div className="mt-3 pt-2.5 border-t border-slate-100 grid grid-cols-3 gap-2 text-xs tabular-nums text-slate-600">
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-500">Stops</div>
                       <strong className="font-mono text-slate-900">
                         {route.nodes.length}
                       </strong>
-                    </span>
-                    <span>
-                      Drop-off:{' '}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-slate-500">Drop-off</div>
                       <strong className="font-mono text-slate-900">
                         {route.cumulative_dropoff_risk_pct}%
                       </strong>
-                    </span>
-                    <span>
-                      Travel:{' '}
-                      <strong className="font-mono text-slate-900">
+                    </div>
+                    <div className="min-w-0 text-right">
+                      <div className="text-[10px] text-slate-500">Travel</div>
+                      <strong className="font-mono text-slate-900 whitespace-nowrap">
                         {route.max_travel_km.toFixed(1)} km
                       </strong>
-                    </span>
+                    </div>
                   </div>
                 </div>
               </HintTooltip>
@@ -389,6 +422,11 @@ export const Tab2PathwayRouting: React.FC<Tab2PathwayRoutingProps> = ({
                         <span className="inline-flex items-center gap-1 font-bold text-indigo-700">
                           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                           <span>Top Recommended</span>
+                        </span>
+                      ) : route.is_conditional_fast_track ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                          <span>NICU-Only · Ineligible Here</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
@@ -451,6 +489,17 @@ export const Tab2PathwayRouting: React.FC<Tab2PathwayRoutingProps> = ({
                     </HintTooltip>
                   </div>
                 </div>
+
+                {route.language_match_status === 'TELE_INTERPRETER_ESCALATED' &&
+                  route.language_match_note && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-800 shrink-0" aria-hidden="true" />
+                      <span>
+                        <strong>Tele-Interpreter Escalation:</strong>{' '}
+                        {humanizeDbProse(route.language_match_note)}
+                      </span>
+                    </div>
+                  )}
 
                 {route.transport_action_required &&
                   route.transport_recommendation && (

@@ -44,6 +44,7 @@ import {
   adkSimulateCaseOverride,
   adkSimulateRegionalFixes,
   isAdkAgentConfigured,
+  isAiAgentAvailable,
 } from './server/adkAgent.ts';
 import type {
   ActiveInFlightCase,
@@ -182,7 +183,7 @@ async function startServer() {
         res.json(upstream);
         return;
       }
-      if (isAdkAgentConfigured()) {
+      if (isAiAgentAvailable()) {
         const stateCode = payload.state_code || 'MS';
         const providers = getLiveProvidersForState(stateCode);
         const fallback = buildDefaultIntakeForState(stateCode).intake_case;
@@ -208,7 +209,7 @@ async function startServer() {
     }
   });
 
-  // 5b. Generate dynamic referral case via ADK agent (grounded in live MS tracts & providers)
+  // 5b. Generate dynamic referral case via ADK/Gemini agent (grounded in live MS tracts & providers)
   app.post('/api/intake/generate-sample', async (req, res) => {
     try {
       const { state_code = 'MS', coordinator_hub_id = 'SYN-PROV-MS-012' } =
@@ -216,7 +217,7 @@ async function startServer() {
           state_code?: StateCode;
           coordinator_hub_id?: string;
         };
-      if (isAdkAgentConfigured()) {
+      if (isAiAgentAvailable()) {
         const providers = getLiveProvidersForState(state_code);
         const tracts = (ACS_TRACTS_BY_STATE[state_code] ?? ACS_TRACTS_BY_STATE.MS).map(
           (t) => t.census_tract_geoid
@@ -287,12 +288,23 @@ async function startServer() {
       }
 
       const recommendation = computeLiveRouting(intakeCase);
-      if (isAdkAgentConfigured()) {
-        const insight = await adkRoutingInsight(intakeCase);
+      if (isAiAgentAvailable()) {
+        const stateCode = (intakeCase.state_code || 'MS') as StateCode;
+        const providers = getLiveProvidersForState(stateCode);
+        const observatory = getObservatorySnapshot(stateCode);
+        const primary =
+          recommendation.recommended_paths.find((p) => p.is_recommended) ??
+          recommendation.recommended_paths[0];
+        const evalHub = primary?.nodes.find((n) => n.node_role === 'Multidisciplinary_Eval_Hub');
+        const insight = await adkRoutingInsight(intakeCase, providers, observatory, {
+          observedTotalDays: recommendation.counterfactual_status_quo.total_expected_days,
+          recommendedTotalDays: primary.total_expected_days,
+          recommendedHubId: evalHub?.provider_id ?? primary.nodes[primary.nodes.length - 1].provider_id,
+        });
         if (insight) {
           recommendation.agent_insight = {
             status: 'ready',
-            source: 'adk',
+            source: insight.source,
             hub_warning: insight.hub_warning,
             route_summary: insight.route_summary,
             tool_calls: insight.tool_calls,
@@ -356,7 +368,7 @@ async function startServer() {
         return;
       }
       const providers = getLiveProvidersForState(item.state_code || 'MS');
-      const adkRescue = isAdkAgentConfigured()
+      const adkRescue = isAiAgentAvailable()
         ? await adkRescueCase(item, providers, tract_geoid)
         : null;
       const result = rescueCaseOnStore(item, adkRescue);
@@ -411,7 +423,7 @@ async function startServer() {
           fixes: RegionalFixConfig;
         };
         const result = computeLiveRegionalFixes(regPayload);
-        if (isAdkAgentConfigured()) {
+        if (isAiAgentAvailable()) {
           const assessment = await adkSimulateRegionalFixes({
             ...regPayload,
             result,
@@ -426,7 +438,7 @@ async function startServer() {
 
       const manualReq = req.body as ManualWhatIfRequest;
       const result = computeLiveManualWhatIf(manualReq);
-      if (isAdkAgentConfigured()) {
+      if (isAiAgentAvailable()) {
         const assessment = await adkSimulateCaseOverride(manualReq, result);
         if (assessment) {
           result.agent_assessment = assessment;
@@ -440,7 +452,7 @@ async function startServer() {
     }
   });
 
-  // 8b. ADK agent cross-check for the active case (Gemini + ReferralGraph tools)
+  // 8b. Agent cross-check for the active case (ADK or Gemini + live ReferralGraph store)
   app.post('/api/routing/agent-insight', async (req, res) => {
     const intake = (req.body as { intake_case?: CanonicalIntakeCase })
       ?.intake_case;
@@ -448,16 +460,26 @@ async function startServer() {
       res.status(400).json({ error: 'intake_case is required.' });
       return;
     }
-    if (!isAdkAgentConfigured()) {
+    if (!isAiAgentAvailable()) {
       res.json({ status: 'unavailable', source: 'adk' });
       return;
     }
-    const insight = await adkRoutingInsight(intake);
+    const stateCode = (intake.state_code || 'MS') as StateCode;
+    const providers = getLiveProvidersForState(stateCode);
+    const observatory = getObservatorySnapshot(stateCode);
+    const rec = computeLiveRouting(intake);
+    const primary = rec.recommended_paths.find((p) => p.is_recommended) ?? rec.recommended_paths[0];
+    const evalHub = primary?.nodes.find((n) => n.node_role === 'Multidisciplinary_Eval_Hub');
+    const insight = await adkRoutingInsight(intake, providers, observatory, {
+      observedTotalDays: rec.counterfactual_status_quo.total_expected_days,
+      recommendedTotalDays: primary.total_expected_days,
+      recommendedHubId: evalHub?.provider_id ?? primary.nodes[primary.nodes.length - 1].provider_id,
+    });
     res.json(
       insight
         ? {
             status: 'ready',
-            source: 'adk',
+            source: insight.source,
             hub_warning: insight.hub_warning,
             route_summary: insight.route_summary,
             tool_calls: insight.tool_calls,
@@ -477,12 +499,12 @@ async function startServer() {
       res.status(400).json({ error: 'intake_case and pathway are required.' });
       return;
     }
-    const note = isAdkAgentConfigured()
+    const note = isAiAgentAvailable()
       ? await adkCaregiverNote(intake_case, pathway, due_date ?? '')
       : null;
     res.json(
       note
-        ? { status: 'ready', source: 'adk', note }
+        ? { status: 'ready', source: isAdkAgentConfigured() ? 'adk' : 'gemini', note }
         : { status: 'unavailable', source: 'adk' }
     );
   });
@@ -501,11 +523,12 @@ async function startServer() {
     res.json(getObservatorySnapshot(stateCode));
   });
 
-  // 9b. Live ADK Equity & Bounce Audit Cross-Check
+  // 9b. Live ADK / Gemini Equity & Bounce Audit Cross-Check
   app.post('/api/observatory/agent-audit', async (req, res) => {
     const stateCode = ((req.body as { state_code?: StateCode })?.state_code ||
       'MS') as StateCode;
-    res.json(await adkEquityAuditSummary(stateCode));
+    const observatory = getObservatorySnapshot(stateCode);
+    res.json(await adkEquityAuditSummary(stateCode, observatory));
   });
 
   // 10. Coordinator Clarification Co-Pilot
@@ -518,16 +541,22 @@ async function startServer() {
         payload
       );
       if (upstream) {
+        console.log(`[copilot] served via=upstream-adk q=${JSON.stringify(payload.message.slice(0, 80))}`);
         res.json(upstream);
         return;
       }
-      if (isAdkAgentConfigured()) {
-        const viaAgent = await adkClarifyChat(payload);
+      const stateCode = (payload.active_state || 'MS') as StateCode;
+      const providers = getLiveProvidersForState(stateCode);
+      const observatory = getObservatorySnapshot(stateCode);
+      if (isAiAgentAvailable()) {
+        const viaAgent = await adkClarifyChat(payload, providers, observatory);
         if (viaAgent) {
+          console.log(`[copilot] served via=${viaAgent.source} q=${JSON.stringify(payload.message.slice(0, 80))}`);
           res.json(viaAgent);
           return;
         }
       }
+      console.warn(`[copilot] served via=engine-fallback q=${JSON.stringify(payload.message.slice(0, 80))}`);
       res.json({ ...computeLiveClarificationChat(payload), source: 'engine' });
     } catch (err) {
       res.status(400).json({
