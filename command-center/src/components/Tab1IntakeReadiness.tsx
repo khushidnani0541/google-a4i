@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -207,12 +207,26 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
   const [isParsingFax, setIsParsingFax] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const ageBeforeFocusRef = useRef<number>(activeCase.child_age_months);
+  const lastSyncedCaseRef = useRef<{ id: string; age: number }>({
+    id: activeCase.case_id,
+    age: activeCase.child_age_months,
+  });
 
   useEffect(() => {
     if (isBlankDraft) return;
     setTrackingId(activeCase.case_id);
     setChildInitials(extractChildShortName(activeCase.child_Display_Label));
-    setAgeInput(String(activeCase.child_age_months));
+    if (
+      lastSyncedCaseRef.current.id !== activeCase.case_id ||
+      lastSyncedCaseRef.current.age !== activeCase.child_age_months
+    ) {
+      setAgeInput(String(activeCase.child_age_months));
+      lastSyncedCaseRef.current = {
+        id: activeCase.case_id,
+        age: activeCase.child_age_months,
+      };
+    }
     setMsCounty(
       MS_COUNTY_BY_TRACT[activeCase.child_home_tract_geoid] ?? MS_COUNTIES[0]
     );
@@ -416,7 +430,11 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
       tracking_id: trackingId || 'MS1037-DRAFT',
       child_initials_or_label: childInitials || '[Pending Child]',
       child_dob: childDob || undefined,
-      child_age_months: isAgeValid ? parsedAgeNumber : 0,
+      child_age_months: isAgeValid
+        ? parsedAgeNumber
+        : Number.isInteger(parsedAgeNumber)
+        ? parsedAgeNumber
+        : -1,
       ms_county_name: msCounty,
       child_home_tract_geoid: tractGeoid || '[Pending MS Area]',
       origin_clinic_id: originClinicId,
@@ -883,8 +901,12 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
                         min={0}
                         max={35}
                         required
+                        aria-invalid={ageInput.trim() !== '' && !isAgeValid}
                         placeholder="0–35"
                         value={ageInput}
+                        onFocus={() => {
+                          ageBeforeFocusRef.current = activeCase.child_age_months;
+                        }}
                         onChange={(e) => {
                           const raw = e.target.value;
                           setAgeInput(raw);
@@ -895,7 +917,24 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
                             num >= 0 &&
                             num <= 35
                           ) {
+                            lastSyncedCaseRef.current = {
+                              id: activeCase.case_id,
+                              age: num,
+                            };
                             pushLiveDraftToActiveCase({ child_age_months: num });
+                          } else if (raw.trim() !== '') {
+                            lastSyncedCaseRef.current = {
+                              id: activeCase.case_id,
+                              age: ageBeforeFocusRef.current,
+                            };
+                            if (
+                              activeCase.child_age_months !==
+                              ageBeforeFocusRef.current
+                            ) {
+                              pushLiveDraftToActiveCase({
+                                child_age_months: ageBeforeFocusRef.current,
+                              });
+                            }
                           }
                         }}
                         className={`w-full h-9 rounded-lg border px-3 text-xs font-mono font-semibold tabular-nums focus:outline-none focus:ring-2 ${
@@ -905,6 +944,11 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
                         }`}
                       />
                     </HintTooltip>
+                    {ageInput.trim() !== '' && !isAgeValid && (
+                      <p role="alert" className="mt-1 text-[11px] text-rose-700 font-medium">
+                        Rejected ({ageInput}): Early Intervention covers 0–35 months only (36m+ moves to Part B).
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1272,6 +1316,7 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
             {activeCase.child_age_months >= 30 && (
               <div
                 className={`rounded border px-3 py-2 text-xs flex items-center gap-2 ${
+                  routingData.counterfactual_status_quo.triggers_age_out_before_ifsp ||
                   routingData.age_out_cliff_level === 'CRITICAL'
                     ? 'bg-rose-100/80 border-rose-300 text-rose-950'
                     : 'bg-amber-100/70 border-amber-300 text-amber-950'
@@ -1279,7 +1324,9 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
               >
                 <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="font-medium">
-                  Age-out risk at {activeCase.child_age_months}m — old fax path exceeds 36m cutoff.
+                  {routingData.counterfactual_status_quo.triggers_age_out_before_ifsp
+                    ? `Age-out risk at ${activeCase.child_age_months}m (~${routingData.days_until_36m_age_out}d left) — old fax path (~${routingData.counterfactual_status_quo.total_expected_days}d) exceeds 36m cutoff.`
+                    : `Approaching 36m cutoff at ${activeCase.child_age_months}m (~${routingData.days_until_36m_age_out}d left) — keep care plan under 45d (old fax path takes ~${routingData.counterfactual_status_quo.total_expected_days}d).`}
                 </span>
               </div>
             )}
@@ -1409,10 +1456,25 @@ export const Tab1IntakeReadiness: React.FC<Tab1IntakeReadinessProps> = ({
                     onChange={(e) => setInterpreterRequired(e.target.checked)}
                     className="rounded border-slate-300 text-indigo-700"
                   />
-                  <span>4. {homeLanguage} Bilingual Filter</span>
+                  <span>
+                    4. {homeLanguage}{' '}
+                    {routingData.language_support_mode === 'TELE_INTERPRETER_ESCALATED'
+                      ? 'Interpreter Support'
+                      : 'Bilingual Filter'}
+                  </span>
                 </span>
-                <span className="font-semibold text-emerald-700">
-                  {interpreterRequired ? 'Locked' : 'Standard'}
+                <span
+                  className={`font-semibold ${
+                    routingData.language_support_mode === 'TELE_INTERPRETER_ESCALATED'
+                      ? 'text-amber-700'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {routingData.language_support_mode === 'TELE_INTERPRETER_ESCALATED'
+                    ? 'Tele-Interpreter (+2d)'
+                    : interpreterRequired
+                    ? 'Locked'
+                    : 'Standard'}
                 </span>
               </label>
             </div>

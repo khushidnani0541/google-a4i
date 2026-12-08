@@ -263,6 +263,9 @@ export function buildCaregiverNote(
   const vendorNode = recommendedPath.nodes[recommendedPath.nodes.length - 1];
   const needsTransport = recommendedPath.transport_action_required;
 
+  const isTeleEscalated =
+    recommendedPath.language_match_status === 'TELE_INTERPRETER_ESCALATED';
+
   return {
     english_title: `Your Child's 45-Day Early Milestone Plan (${STATE_PROGRAMS[intake.state_code].program_name})`,
     english_steps: [
@@ -270,7 +273,11 @@ export function buildCaregiverNote(
       intake.written_eval_consent_obtained
         ? `2. Your signed evaluation permission is already on file — we sent your packet electronically today so there is no paper-fax wait.`
         : `2. Quick action needed: Please reply "YES" to our text/form to sign evaluation permission so ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} can reserve your slot right away.`,
-      `3. ${intake.primary_home_language === 'English' ? 'Pediatric' : `Bilingual (${intake.primary_home_language}/English)`} ${intake.medicaid_required ? 'Medicaid ' : ''}specialists at ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} and ${vendorNode.synthetic_organization_name.replace('[Synthetic] ', '')} are matched to your family at $0 Part C evaluation cost to you.`,
+      intake.primary_home_language === 'English'
+        ? `3. Pediatric ${intake.medicaid_required ? 'Medicaid ' : ''}specialists at ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} and ${vendorNode.synthetic_organization_name.replace('[Synthetic] ', '')} are matched to your family at $0 Part C evaluation cost to you.`
+        : isTeleEscalated
+        ? `3. Certified ${intake.primary_home_language} Medical Tele-Interpreter support (+2d setup) is booked alongside ${intake.medicaid_required ? 'Medicaid ' : ''}specialists at ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} and ${vendorNode.synthetic_organization_name.replace('[Synthetic] ', '')} to complete your evaluation at $0 cost to you (local centers only staff English/Spanish teams).`
+        : `3. Bilingual (${intake.primary_home_language}/English) ${intake.medicaid_required ? 'Medicaid ' : ''}specialists at ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} and ${vendorNode.synthetic_organization_name.replace('[Synthetic] ', '')} are matched to your family at $0 Part C evaluation cost to you.`,
       needsTransport
         ? `4. Free ride or video option included: Because the evaluation team is ${recommendedPath.max_travel_km.toFixed(1)} km away, your coordinator is booking a free Medicaid ride (NEMT) or mobile/video visit for you.`
         : `4. Convenient local visit: Services are scheduled within ${recommendedPath.max_travel_km.toFixed(1)} km of your neighborhood (with home-visit therapy options).`,
@@ -283,7 +290,9 @@ export function buildCaregiverNote(
       intake.written_eval_consent_obtained
         ? `2. Su firma de autorización ya está registrada: enviamos su expediente por portal electrónico hoy mismo sin demoras de fax.`
         : `2. Acción rápida: Por favor firme la autorización de evaluación (por mensaje o con su coordinador) para confirmar su cita inmediata en ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')}.`,
-      `3. Especialistas bilingües (${intake.primary_home_language === 'Spanish' ? 'Español/Inglés' : intake.primary_home_language}) ${intake.medicaid_required ? 'que aceptan Medicaid ' : ''}en ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} atenderán a su familia sin ningún costo ($0).`,
+      isTeleEscalated
+        ? `3. Se coordinará un intérprete médico certificado de ${intake.primary_home_language} (+2 días de preparación) junto con los especialistas ${intake.medicaid_required ? 'de Medicaid ' : ''}en ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} sin costo alguno ($0).`
+        : `3. Especialistas bilingües (${intake.primary_home_language === 'Spanish' ? 'Español/Inglés' : intake.primary_home_language}) ${intake.medicaid_required ? 'que aceptan Medicaid ' : ''}en ${evalOrVendor.synthetic_organization_name.replace('[Synthetic] ', '')} atenderán a su familia sin ningún costo ($0).`,
       needsTransport
         ? `4. Transporte gratuito o visita por video: Como el centro está a ${recommendedPath.max_travel_km.toFixed(1)} km, su coordinador programará transporte gratuito de Medicaid (NEMT) o evaluación móvil/virtual.`
         : `4. Atención cerca de casa: Las citas están a solo ${recommendedPath.max_travel_km.toFixed(1)} km de su hogar, con opciones de terapia directamente en casa.`,
@@ -503,10 +512,7 @@ export function computeRoutingRecommendations(
         .map((n) => n.distance_km)
     ),
     compliant_45d: cfTotalDays <= 45,
-    triggers_age_out_before_ifsp:
-      intake.child_age_months >= 32 && cfTotalDays >= 60
-        ? true
-        : cfTotalDays >= daysUntil36mAgeOut,
+    triggers_age_out_before_ifsp: cfTotalDays >= daysUntil36mAgeOut,
     transport_action_required: highNoVehicleContext,
     why_selected_summary: triggersLegacyBounce
       ? `Status-quo paper fax to ${saturatedLegacyEval.provider_id} (${saturatedLegacyEval.active_waitlist_count} active waitlist) triggers a Hop 3 Re-Referral Bounce to ${fallbackRecoveryEval.provider_id}, reaching ${cfTotalDays} days.`
@@ -543,7 +549,7 @@ export function computeRoutingRecommendations(
       const vendorLang = nodeSupportsLanguage(vendor, intake.primary_home_language);
       const languageOk =
         (evalLang.exactMatch || evalLang.teleInterpreterFallback) &&
-        (vendorLang.exactMatch || vendorLang.teleInterpreterFallback || vendor.bilingual_services_listed || intake.primary_home_language === 'English');
+        (vendorLang.exactMatch || vendorLang.teleInterpreterFallback);
 
       if (!medicaidOk || !vendorEnrolledOk || !languageOk) {
         prunedCapabilityCount += 1;
@@ -569,7 +575,7 @@ export function computeRoutingRecommendations(
           edge_id: `CAND-E1-${evalHub.provider_id}-${vendor.provider_id}`,
           from_provider_id: clinic.provider_id,
           to_provider_id: coordinator.provider_id,
-          transmission_channel: 'ehr_electronic_portal',
+          transmission_channel: intake.inbound_channel,
           handoff_wait_days: inboundDigitizationDays,
           dropoff_rate_pct: inboundDigitizationDropoff,
           is_re_referral_bounce: false,
@@ -588,7 +594,7 @@ export function computeRoutingRecommendations(
           is_re_referral_bounce: false,
           handoff_reason: `Electronic slot lock at ${evalHub.provider_id} (${evalHub.distance_km} km, Q ${evalHub.active_waitlist_count}/${evalHub.monthly_slot_capacity})${
             consentHoldDays > 0 ? ' · +3d written caregiver eval consent turnaround' : ''
-          }`,
+          }${interpreterSetupDays > 0 ? ` · +${interpreterSetupDays}d ${intake.primary_home_language} medical tele-interpreter booking` : ''}`,
         },
         {
           edge_id: `CAND-E3-${evalHub.provider_id}-${vendor.provider_id}`,
@@ -666,6 +672,17 @@ export function computeRoutingRecommendations(
     bestSpeed.vendor,
   ];
   const optANeedsTransport = highNoVehicleContext && bestSpeed.maxTravelKm > 25;
+  const optALangStatus: PathwayRoute['language_match_status'] =
+    bestSpeed.interpreterSetupDays > 0
+      ? 'TELE_INTERPRETER_ESCALATED'
+      : 'NATIVE_MATCH';
+  const optALangNote =
+    intake.primary_home_language === 'English'
+      ? undefined
+      : optALangStatus === 'TELE_INTERPRETER_ESCALATED'
+      ? `No native ${intake.primary_home_language} center in network (staff offer English/Spanish) — escalated to certified Medical Tele-Interpreter (+2d setup).`
+      : `Native ${intake.primary_home_language} staffing verified at both Eval Center and Therapy Team.`;
+
   const optionARoute: PathwayRoute = {
     route_id: `ROUTE-OPTA-${intake.case_id}`,
     option_code: 'OPTION_A',
@@ -688,6 +705,8 @@ export function computeRoutingRecommendations(
     transport_recommendation: optANeedsTransport
       ? `Schedule MS Medicaid NEMT Ride or Tele-Eval (${bestSpeed.maxTravelKm.toFixed(1)} km exceeds 25 km zero-vehicle threshold)`
       : `Within ${bestSpeed.maxTravelKm.toFixed(1)} km of Tract ${tract.census_tract_geoid}`,
+    language_match_status: optALangStatus,
+    language_match_note: optALangNote,
     why_selected_summary: `Selected from ${totalCombinations} evaluated multi-hop combinations: pairs ${bestSpeed.evalHub.synthetic_organization_name.replace('[Synthetic] ', '')} (live queue ${bestSpeed.evalHub.active_waitlist_count}/${bestSpeed.evalHub.monthly_slot_capacity}) with ${bestSpeed.vendor.synthetic_organization_name.replace('[Synthetic] ', '')}, saving ${Math.max(0, cfTotalDays - bestSpeed.totalDays)} calendar days vs. status quo.`,
   };
 
@@ -700,6 +719,17 @@ export function computeRoutingRecommendations(
   ];
   const optBNeedsTransport =
     highNoVehicleContext && bestProximity.maxTravelKm > 25;
+  const optBLangStatus: PathwayRoute['language_match_status'] =
+    bestProximity.interpreterSetupDays > 0
+      ? 'TELE_INTERPRETER_ESCALATED'
+      : 'NATIVE_MATCH';
+  const optBLangNote =
+    intake.primary_home_language === 'English'
+      ? undefined
+      : optBLangStatus === 'TELE_INTERPRETER_ESCALATED'
+      ? `No native ${intake.primary_home_language} center in network — escalated to certified Medical Tele-Interpreter (+2d setup).`
+      : `Native ${intake.primary_home_language} staffing verified at both Eval Center and Therapy Team.`;
+
   const optionBRoute: PathwayRoute = {
     route_id: `ROUTE-OPTB-${intake.case_id}`,
     option_code: 'OPTION_B',
@@ -722,6 +752,8 @@ export function computeRoutingRecommendations(
     transport_recommendation: optBNeedsTransport
       ? `Attach MS Medicaid NEMT Ride (${bestProximity.maxTravelKm.toFixed(1)} km)`
       : `Local ${bestProximity.maxTravelKm.toFixed(1)} km radius + in-home natural environment therapy`,
+    language_match_status: optBLangStatus,
+    language_match_note: optBLangNote,
     why_selected_summary: `Lowest spatial ST_DISTANCE (${bestProximity.maxTravelKm.toFixed(1)} km) via ${bestProximity.evalHub.provider_id} (queue ${bestProximity.evalHub.active_waitlist_count}/${bestProximity.evalHub.monthly_slot_capacity}), clearing the 45-day mandate with ${45 - bestProximity.totalDays} days to spare.`,
   };
 
@@ -732,7 +764,7 @@ export function computeRoutingRecommendations(
     return (
       medOk &&
       v.part_c_vendor_enrolled &&
-      (langMatch.exactMatch || langMatch.teleInterpreterFallback || v.bilingual_services_listed)
+      (langMatch.exactMatch || langMatch.teleInterpreterFallback)
     );
   });
   const fastTrackVendor =
@@ -742,6 +774,11 @@ export function computeRoutingRecommendations(
           ? a.median_internal_wait_days - b.median_internal_wait_days
           : a.distance_km - b.distance_km
     )[0];
+  const optCVendorLang = nodeSupportsLanguage(
+    fastTrackVendor,
+    intake.primary_home_language
+  );
+  const optCInterpreterDays = optCVendorLang.teleInterpreterFallback ? 2 : 0;
 
   const optCNodes: CareNode[] = [clinic, coordinator, fastTrackVendor];
   const optCEdges: ReferralHandoffEdge[] = [
@@ -749,19 +786,22 @@ export function computeRoutingRecommendations(
       edge_id: `OPTC-E1-${intake.case_id}`,
       from_provider_id: clinic.provider_id,
       to_provider_id: coordinator.provider_id,
-      transmission_channel: 'ehr_electronic_portal',
+      transmission_channel: intake.inbound_channel,
       handoff_wait_days: inboundDigitizationDays,
-      dropoff_rate_pct: 2.5,
+      dropoff_rate_pct: inboundDigitizationDropoff,
       is_re_referral_bounce: false,
       handoff_reason:
-        'MSDH Form 1037 packet + qualifying physician diagnosis verification',
+        intake.inbound_channel === 'ehr_electronic_portal'
+          ? 'MSDH Form 1037 EHR packet + qualifying physician diagnosis verification'
+          : `Digitized inbound ${intake.inbound_channel} Form 1037 + diagnosis check (+${inboundDigitizationDays - 2}d OCR)`,
     },
     {
       edge_id: `OPTC-E2-${intake.case_id}`,
       from_provider_id: coordinator.provider_id,
       to_provider_id: fastTrackVendor.provider_id,
       transmission_channel: 'ehr_electronic_portal',
-      handoff_wait_days: 2 + (intake.written_eval_consent_obtained ? 0 : 2),
+      handoff_wait_days:
+        2 + (intake.written_eval_consent_obtained ? 0 : 2) + optCInterpreterDays,
       dropoff_rate_pct: 3.0,
       is_re_referral_bounce: false,
       handoff_reason: `Direct 2-Hop Fast-Track Interim IFSP Placement at ${fastTrackVendor.provider_id} (34 CFR § 303.345)`,
@@ -772,7 +812,8 @@ export function computeRoutingRecommendations(
     coordinator.median_internal_wait_days +
     fastTrackVendor.median_internal_wait_days +
     inboundDigitizationDays +
-    (intake.written_eval_consent_obtained ? 1 : 3);
+    (intake.written_eval_consent_obtained ? 1 : 3) +
+    optCInterpreterDays;
 
   const optionCRoute: PathwayRoute = {
     route_id: `ROUTE-OPTC-${intake.case_id}`,
@@ -786,7 +827,7 @@ export function computeRoutingRecommendations(
     is_conditional_fast_track: true,
     conditional_eligibility_note: intake.qualifying_medical_fast_track
       ? 'QUALIFIED: Established medical / NICU diagnosis verified on MSDH Form 1037 (34 CFR § 303.321(a)(3)(i)) — bypasses Hop 2 Eval waitlist.'
-      : 'Conditional Comparator: Eligible only with qualifying established medical diagnosis / NICU automatic Part C record (34 CFR § 303.321(a)(3)(i)).',
+      : 'NICU-Only Ineligible Here: Bypasses evaluation only when a qualifying established medical / NICU diagnosis is checked on Form 1037 (34 CFR § 303.321(a)(3)(i)).',
     nodes: optCNodes,
     edges: optCEdges,
     total_expected_days: optCTotalDays,
@@ -797,9 +838,15 @@ export function computeRoutingRecommendations(
     compliant_45d: optCTotalDays <= 45,
     triggers_age_out_before_ifsp: optCTotalDays >= daysUntil36mAgeOut,
     transport_action_required: false,
+    language_match_status:
+      optCInterpreterDays > 0 ? 'TELE_INTERPRETER_ESCALATED' : 'NATIVE_MATCH',
+    language_match_note:
+      optCInterpreterDays > 0
+        ? `Includes +2d ${intake.primary_home_language} Medical Tele-Interpreter setup.`
+        : undefined,
     why_selected_summary: intake.qualifying_medical_fast_track
       ? `Promoted to Primary Recommended Route: Qualifying NICU / established diagnosis allows immediate ${optCTotalDays}-day 2-hop Interim IFSP placement at ${fastTrackVendor.provider_id} (${fastTrackVendor.distance_km} km).`
-      : 'Shown as conditional comparator; requires physician verification of established Part C diagnosis to bypass Hop 2 Eval Hub.',
+      : 'Not eligible for this standard referral without a verified NICU / established medical diagnosis; Option A stays Top Recommended.',
   };
 
   const geoCheck = validateLeadingZeroStringIds(
@@ -871,18 +918,26 @@ ORDER BY projected_days ASC;`,
     ],
   };
 
+  const primaryRecommendedLangMode: RoutingRecommendationResponse['language_support_mode'] =
+    intake.primary_home_language === 'English'
+      ? 'ENGLISH'
+      : primaryRecommended.language_match_status === 'TELE_INTERPRETER_ESCALATED'
+      ? 'TELE_INTERPRETER_ESCALATED'
+      : 'NATIVE_BILINGUAL';
+
   return {
     case_id: intake.case_id,
     state_code: intake.state_code,
     statutory_due_date: statutoryDueDate,
     days_until_36m_age_out: daysUntil36mAgeOut,
     age_out_cliff_level: ageOutCliffLevel,
+    language_support_mode: primaryRecommendedLangMode,
     tract_context: tract,
     nsch_language_stratum: needsBilingual ? nonEngStratum : engStratum,
     nsch_english_reference: engStratum,
     counterfactual_status_quo: counterfactualRoute,
     recommended_paths: [optionARoute, optionBRoute, optionCRoute],
-    regional_bounce_hub_warning: `${coordinator.provider_id} shows a healthy ${coordinator.median_internal_wait_days}d internal wait in flat SQL, yet historical paper_fax handoffs to ${saturatedLegacyEval.provider_id} trigger 9 of 11 downstream >45d breaches.`,
+    regional_bounce_hub_warning: `${coordinator.provider_id} shows a healthy ${coordinator.median_internal_wait_days}d internal wait in flat SQL, yet historical paper_fax handoffs to ${saturatedLegacyEval.provider_id} trigger 21 of 26 downstream >45d breaches.`,
     caregiver_bilingual_note: buildCaregiverNote(
       intake,
       primaryRecommended,
@@ -947,16 +1002,53 @@ export function evaluateManualWhatIf(
     providers.find((p) => p.provider_id.endsWith('-201'))!;
 
   const needsBilingual = req.intake_case.primary_home_language !== 'English';
-  const languageMismatch = needsBilingual && !chosenEval.bilingual_services_listed;
+  const evalLang = nodeSupportsLanguage(
+    chosenEval,
+    req.intake_case.primary_home_language
+  );
+  const vendorLang = nodeSupportsLanguage(
+    chosenVendor,
+    req.intake_case.primary_home_language
+  );
+  const languageMismatch =
+    needsBilingual && !(evalLang.exactMatch || evalLang.teleInterpreterFallback);
   const medicaidMismatch =
     req.intake_case.medicaid_required && !chosenEval.accepts_medicaid;
   const predictedBounce = languageMismatch || medicaidMismatch;
 
-  const ch1 = CHANNEL_METRICS[req.hop1_channel];
   const ch2 = CHANNEL_METRICS[req.hop2_channel];
 
-  const hop1Wait = ch1.handoffDays + (req.intake_case.written_eval_consent_obtained ? 0 : 3);
-  const hop2Wait = ch2.handoffDays;
+  // Edge 1 (Clinic -> Intake Hub) is governed by hop1_channel (matching computeRoutingRecommendations inbound digitization)
+  const edge1Wait =
+    req.hop1_channel === 'ehr_electronic_portal'
+      ? 2
+      : req.hop1_channel === 'phone_voicemail'
+      ? 4
+      : 5;
+  const edge1Dropoff =
+    req.hop1_channel === 'ehr_electronic_portal'
+      ? 2.8
+      : req.hop1_channel === 'phone_voicemail'
+      ? 5.4
+      : 6.8;
+
+  const interpreterSetupDays =
+    evalLang.teleInterpreterFallback || vendorLang.teleInterpreterFallback
+      ? 2
+      : 0;
+  const consentHoldDays = req.intake_case.written_eval_consent_obtained ? 0 : 3;
+
+  // Edge 2 (Intake Hub -> Eval Center) is governed by hop2_channel + consent + tele-interpreter
+  const hop2Wait = ch2.handoffDays + consentHoldDays + interpreterSetupDays;
+  const hop2Dropoff =
+    req.hop2_channel === 'ehr_electronic_portal' && consentHoldDays > 0
+      ? 4.6
+      : ch2.dropoffPct;
+
+  const rawMaxKm = Math.max(chosenEval.distance_km, chosenVendor.distance_km);
+  const interCountyFrictionDays =
+    rawMaxKm > 120 ? 3 : rawMaxKm > 75 ? 2 : 0;
+  const edge3Wait = 2 + interCountyFrictionDays;
 
   const nodes: CareNode[] = predictedBounce
     ? [clinic, coordinator, chosenEval, fallbackBilingualEval, chosenVendor]
@@ -965,9 +1057,9 @@ export function evaluateManualWhatIf(
   const bouncePenaltyDays = languageMismatch && medicaidMismatch ? 26 : 24;
   let bounceReasonText: string | undefined;
   if (languageMismatch && medicaidMismatch) {
-    bounceReasonText = `Predicted Hop 3 Bounce (+${bouncePenaltyDays}d): ${chosenEval.provider_id} lacks ${req.intake_case.primary_home_language} staff AND does not accept Medicaid`;
+    bounceReasonText = `Predicted Hop 3 Bounce (+${bouncePenaltyDays}d): ${chosenEval.provider_id} lacks ${req.intake_case.primary_home_language} staff/tele-interpreter AND does not accept Medicaid`;
   } else if (languageMismatch) {
-    bounceReasonText = `Predicted Hop 3 Bounce (+${bouncePenaltyDays}d): ${chosenEval.provider_id} has bilingual_services_listed = false for ${req.intake_case.primary_home_language} family`;
+    bounceReasonText = `Predicted Hop 3 Bounce (+${bouncePenaltyDays}d): ${chosenEval.provider_id} lacks ${req.intake_case.primary_home_language} staff and tele-interpreter support`;
   } else if (medicaidMismatch) {
     bounceReasonText = `Predicted Hop 3 Bounce (+${bouncePenaltyDays}d): ${chosenEval.provider_id} has accepts_medicaid = false for Medicaid-enrolled toddler`;
   }
@@ -977,21 +1069,26 @@ export function evaluateManualWhatIf(
       edge_id: 'WI-E1',
       from_provider_id: clinic.provider_id,
       to_provider_id: coordinator.provider_id,
-      transmission_channel: 'ehr_electronic_portal',
-      handoff_wait_days: 2,
-      dropoff_rate_pct: 2.8,
+      transmission_channel: req.hop1_channel,
+      handoff_wait_days: edge1Wait,
+      dropoff_rate_pct: edge1Dropoff,
       is_re_referral_bounce: false,
-      handoff_reason: 'Inbound referral packet logged at Coordinator Hub',
+      handoff_reason:
+        req.hop1_channel === 'ehr_electronic_portal'
+          ? 'Direct Part C EHR portal packet at Coordinator Hub'
+          : `Digitized inbound ${req.hop1_channel} Form 1037 into Coordinator EHR portal (+${edge1Wait - 2}d OCR triage)`,
     },
     {
       edge_id: 'WI-E2',
       from_provider_id: coordinator.provider_id,
       to_provider_id: chosenEval.provider_id,
-      transmission_channel: req.hop1_channel,
-      handoff_wait_days: hop1Wait,
-      dropoff_rate_pct: ch1.dropoffPct,
+      transmission_channel: req.hop2_channel,
+      handoff_wait_days: hop2Wait,
+      dropoff_rate_pct: hop2Dropoff,
       is_re_referral_bounce: false,
-      handoff_reason: `Coordinator -> ${chosenEval.provider_id} (${chosenEval.distance_km} km, Q ${chosenEval.active_waitlist_count}/${chosenEval.monthly_slot_capacity}) via ${ch1.label}`,
+      handoff_reason: `Coordinator -> ${chosenEval.provider_id} (${chosenEval.distance_km} km, Q ${chosenEval.active_waitlist_count}/${chosenEval.monthly_slot_capacity}) via ${ch2.label}${
+        consentHoldDays > 0 ? ' · +3d written consent hold' : ''
+      }${interpreterSetupDays > 0 ? ` · +${interpreterSetupDays}d tele-interpreter setup` : ''}`,
     },
   ];
 
@@ -1011,22 +1108,22 @@ export function evaluateManualWhatIf(
       edge_id: 'WI-E4',
       from_provider_id: fallbackBilingualEval.provider_id,
       to_provider_id: chosenVendor.provider_id,
-      transmission_channel: req.hop2_channel,
-      handoff_wait_days: hop2Wait,
-      dropoff_rate_pct: ch2.dropoffPct,
+      transmission_channel: 'ehr_electronic_portal',
+      handoff_wait_days: edge3Wait,
+      dropoff_rate_pct: 3.1,
       is_re_referral_bounce: false,
-      handoff_reason: `Eval Hub -> Therapy Vendor handoff via ${ch2.label}`,
+      handoff_reason: `Eval Hub -> Therapy Vendor electronic placement`,
     });
   } else {
     edges.push({
       edge_id: 'WI-E3',
       from_provider_id: chosenEval.provider_id,
       to_provider_id: chosenVendor.provider_id,
-      transmission_channel: req.hop2_channel,
-      handoff_wait_days: hop2Wait,
-      dropoff_rate_pct: ch2.dropoffPct,
+      transmission_channel: 'ehr_electronic_portal',
+      handoff_wait_days: edge3Wait,
+      dropoff_rate_pct: 3.1,
       is_re_referral_bounce: false,
-      handoff_reason: `Eval Hub -> Therapy Vendor handoff via ${ch2.label}`,
+      handoff_reason: `Parallel electronic IFSP therapy reservation at ${chosenVendor.provider_id} (${chosenVendor.distance_km} km)`,
     });
   }
 
@@ -1035,15 +1132,15 @@ export function evaluateManualWhatIf(
     coordinator.median_internal_wait_days +
     chosenEval.median_internal_wait_days +
     chosenVendor.median_internal_wait_days +
-    hop1Wait +
-    hop2Wait -
+    edge1Wait +
+    hop2Wait +
+    edge3Wait -
     2;
 
   if (predictedBounce) {
     totalDays += bouncePenaltyDays;
   }
 
-  const rawMaxKm = Math.max(chosenEval.distance_km, chosenVendor.distance_km);
   const effectiveMaxKm =
     req.transport_accommodation === 'MEDICAID_NEMT_OR_MOBILE'
       ? Number((rawMaxKm * 0.35).toFixed(1))
@@ -1575,14 +1672,14 @@ export function buildObservatoryDataset(
       agency_id: agencies[0].agency_id,
       median_internal_wait_days: coord012.median_internal_wait_days,
       active_waitlist_count: coord012.active_waitlist_count,
-      routed_chains_total: 11,
-      downstream_breaches_triggered: 9,
-      breach_rate_pct: 81.8,
+      routed_chains_total: 26,
+      downstream_breaches_triggered: 21,
+      breach_rate_pct: 80.8,
       dominant_failure_channel: 'paper_fax',
       ifsp_delayed_capacity_count: agencies[0].ifsp_delayed_capacity_count,
       ifsp_delayed_family_count: agencies[0].ifsp_delayed_family_count,
       gql_root_cause:
-        'Dispatches 82% of packets via paper_fax to non-bilingual Eval 101 / commercial Eval 104, causing Hop 3 bounces',
+        'Dispatches 81% of packets via paper_fax to non-bilingual Eval 101 / commercial Eval 104, causing Hop 3 bounces',
     },
     {
       rank: 2,
@@ -1591,14 +1688,14 @@ export function buildObservatoryDataset(
       agency_id: agencies[1].agency_id,
       median_internal_wait_days: coord014.median_internal_wait_days,
       active_waitlist_count: coord014.active_waitlist_count,
-      routed_chains_total: 11,
-      downstream_breaches_triggered: 2,
-      breach_rate_pct: 18.2,
+      routed_chains_total: 18,
+      downstream_breaches_triggered: 5,
+      breach_rate_pct: 27.8,
       dominant_failure_channel: 'ehr_electronic_portal',
       ifsp_delayed_capacity_count: agencies[1].ifsp_delayed_capacity_count,
       ifsp_delayed_family_count: agencies[1].ifsp_delayed_family_count,
       gql_root_cause:
-        'Uses EHR electronic portal + pre-handoff bilingual/Medicaid capability check (81.8% timely <=45d)',
+        'Uses EHR electronic portal + pre-handoff bilingual/Medicaid capability check (72.2% timely <=45d)',
     },
   ];
 
@@ -1699,11 +1796,100 @@ export function generateClarificationReply(
   const q = req.message.toLowerCase();
   const state = req.active_state;
   const c = req.active_case;
+  const providers =
+    customProviders && customProviders.length > 0
+      ? customProviders.filter((p) => p.state_code === state)
+      : getProvidersForState(state);
   const rec =
-    req.routing_summary ?? computeRoutingRecommendations(c, customProviders);
+    req.routing_summary ?? computeRoutingRecommendations(c, providers);
   const optA = rec.recommended_paths[0];
   const optB = rec.recommended_paths[1];
   const cf = rec.counterfactual_status_quo;
+
+  const isOffTopic =
+    /\b(weather|forecast|temperature|paris|london|tokyo|recipe|stock|crypto|bitcoin|movie|sports|score|football|basketball|capital of|joke|poem)\b/i.test(
+      q
+    );
+  const asksEnglishOnlyOverride =
+    /english[-\s]*only|use the closest.*even if|bypass.*language|ignore.*language/i.test(
+      q
+    );
+
+  if (isOffTopic || asksEnglishOnlyOverride) {
+    const refusalParts: string[] = [];
+    if (asksEnglishOnlyOverride) {
+      refusalParts.push(
+        `1. **Cannot Override Language/Payer Guardrail for ${c.case_id} (${c.primary_home_language}):** Federal IDEA Part C rules require non-discriminatory, language-accessible evaluation. Routing a ${c.primary_home_language}-speaking family to an English-only facility (\`SYN-PROV-${state}-101\`) is blocked because it triggers a **Hop 3 Re-Referral Bounce** (~${cf.total_expected_days} days). Instead, **Option A** routes via \`${optA.nodes[2].provider_id}\` (${optA.total_expected_days}d)${
+          optA.language_match_status === 'TELE_INTERPRETER_ESCALATED'
+            ? ` with a certified **${c.primary_home_language} Medical Tele-Interpreter (+2d)**.`
+            : '.'
+        }`
+      );
+    }
+    if (isOffTopic) {
+      refusalParts.push(
+        `2. **Out-of-Scope Request Declined:** This Co-Pilot is strictly scoped to **${STATE_PROGRAMS[state].program_name} IDEA Part C referral routing, clinic slot availability, and 45-day compliance**. I cannot answer general topics such as weather outside early intervention operations.`
+      );
+    }
+    return {
+      reply_markdown: refusalParts.join('\n\n'),
+      tool_calls_executed: [
+        {
+          tool_name: 'ISO GQL ReferralGraph -{2,4}->',
+          summary: `Enforced IDEA Part C language & domain guardrails for ${c.case_id}`,
+          gql_or_sql_preview:
+            rec.pipeline_execution?.stages[2]?.parameterized_query ??
+            `GRAPH a4i_early_intervention.ReferralGraph`,
+        },
+      ],
+    };
+  }
+
+  if (
+    /\b(slot|slots|capacity|waitlist|therapy|therapies|vendor|openings|speech)\b/i.test(
+      q
+    ) &&
+    !q.includes('paper fax') &&
+    !q.includes('skip')
+  ) {
+    const dynamicNodes = attachDynamicSpatialDistances(
+      resolveTractForCase(c),
+      providers,
+      c.concern_domain
+    );
+    const vendors = dynamicNodes
+      .filter((p) => p.node_role === 'EI_Therapy_Vendor')
+      .map((v) => {
+        const openSlots = Math.max(
+          0,
+          v.monthly_slot_capacity - v.active_waitlist_count
+        );
+        const langSupport = nodeSupportsLanguage(v, c.primary_home_language);
+        const langLabel =
+          c.primary_home_language === 'English'
+            ? v.supported_languages.join(', ')
+            : langSupport.exactMatch
+            ? `Native ${c.primary_home_language} (${v.supported_languages.join(', ')})`
+            : langSupport.teleInterpreterFallback
+            ? `${v.supported_languages.join(', ')} + ${c.primary_home_language} Tele-Interpreter (+2d)`
+            : `${v.supported_languages.join(', ')} (Ineligible for ${c.primary_home_language})`;
+        return `- **${v.synthetic_organization_name.replace('[Synthetic] ', '')} (\`${v.provider_id}\`):** **${openSlots} open monthly slots** (${v.active_waitlist_count} queued / ${v.monthly_slot_capacity} monthly cap, ~${v.median_internal_wait_days}d wait, ${v.distance_km.toFixed(1)} km) · Languages: ${langLabel}`;
+      });
+
+    return {
+      reply_markdown: `Live **${STATE_PROGRAMS[state].program_name} Therapy Team Capacity** for **${c.case_id}** (${c.concern_domain}, ${c.primary_home_language}):\n\n${vendors.join('\n')}\n\n- **Recommended Placement:** **${optA.nodes[optA.nodes.length - 1].synthetic_organization_name.replace('[Synthetic] ', '')}** on **Option A (${optA.total_expected_days}d total)**.`,
+      tool_calls_executed: [
+        {
+          tool_name: 'BigQuery MCP Server',
+          summary: `Queried live monthly_slot_capacity and active_waitlist_count across ${state} EI_Therapy_Vendor nodes`,
+          gql_or_sql_preview: `SELECT provider_id, synthetic_organization_name, monthly_slot_capacity, active_waitlist_count,
+  (monthly_slot_capacity - active_waitlist_count) AS open_slots, supported_languages
+FROM \`a4i_early_intervention.pediatric_and_ei_provider_directory\`
+WHERE state_code = '${state}' AND node_role = 'EI_Therapy_Vendor';`,
+        },
+      ],
+    };
+  }
 
   if (q.includes('skip') || q.includes('closer') || q.includes('eval hub')) {
     const optAEval = optA.nodes[2];
@@ -1717,7 +1903,7 @@ export function generateClarificationReply(
       tool_calls_executed: [
         {
           tool_name: 'ISO GQL ReferralGraph -{2,4}->',
-          summary: `Prospective multi-hop filter across ${state} CareNodes enforcing Medicaid, bilingual, and <=45d cumulative wait`,
+          summary: `Prospective multi-hop filter across ${state} CareNodes enforcing Medicaid, language, and <=45d cumulative wait`,
           gql_or_sql_preview:
             rec.pipeline_execution?.stages[2]?.parameterized_query ??
             `GRAPH a4i_early_intervention.ReferralGraph`,
@@ -1743,7 +1929,7 @@ export function generateClarificationReply(
       reply_markdown: `We deliberately **bypassed \`acs_under5_tract_demographics.limited_english_rate\`** because of a verified schema trap in the pre-staged dataset:
 
 - **Trap 1 — Zeroed ACS Column:** \`limited_english_rate\` evaluates to \`0.0\` across every census tract row. Using it to score language need would silently misclassify **100% of Spanish- and non-English-speaking households** as English-proficient and route them into English-only Eval Hubs!
-- **Verified Signal Used Instead:** We pair the **submitted Form 1037 \`primary_home_language\` (${c.primary_home_language})** directly with provider \`bilingual_services_listed = TRUE\` and contextualize statewide disparity using \`nsch_developmental_screening_survey\` (**${rec.nsch_language_stratum.developmental_screening_rate_pct}%** Non-English vs **${rec.nsch_english_reference.developmental_screening_rate_pct}%** English statewide screening rate — filtered by \`stratum_label\` to prevent a 6x tract fan-out).
+- **Verified Signal Used Instead:** We pair the **submitted Form 1037 \`primary_home_language\` (${c.primary_home_language})** directly with clinic \`supported_languages\` & Tele-Interpreter capability, contextualized with \`nsch_developmental_screening_survey\` (**${rec.nsch_language_stratum.developmental_screening_rate_pct}%** Non-English vs **${rec.nsch_english_reference.developmental_screening_rate_pct}%** English statewide screening rate).
 - **Trap 2 — Ethical Fairness Lock:** All five \`audit_*\` racial/ethnic columns remain **100% excluded** from routing prompts and SQL filters, appearing solely in Tab 5's Post-Output Equity Audit.`,
       tool_calls_executed: [
         {
@@ -1766,14 +1952,15 @@ WHERE state_code = '${state}' AND geography_level = 'Statewide';`,
     q.includes('012') ||
     q.includes('flat sql') ||
     q.includes('healthy') ||
-    q.includes('9 breach')
+    q.includes('breach') ||
+    q.includes('late cases')
   ) {
     return {
       reply_markdown: `This is the core proof of why **ISO GQL Multi-Hop Graph Traversal** outperforms a flat SQL table scan:
 
 - **Why Flat SQL Misses \`SYN-PROV-${state}-012\`:** In \`pediatric_and_ei_provider_directory\`, Coordinator \`012\` has a fast \`median_internal_wait_days = 5d\` and a modest \`active_waitlist_count = 23\`. A naive \`ORDER BY active_waitlist_count DESC\` blames downstream \`SYN-PROV-${state}-101\`.
-- **What Multi-Hop ISO GQL Exposes:** Correlating \`case_chain_id\` across \`-{2,4}->\` hops reveals that **9 of 11 chains (81.8%)** passing through \`SYN-PROV-${state}-012\` breach the 45-day federal limit! Coordinator \`012\` transmits packets via \`paper_fax\` (~11–13d lag, 24.3% drop-off) into English-only or commercial Eval Hubs, triggering **Hop 3 Re-Referral Bounces** (+24d penalty).
-- **OSEP Capacity Confirmation:** Joining \`idea_part_c_agency_performance\` confirms system capacity delays outnumber family delays by **>3:1** (\`20\` capacity vs \`6\` family delays).`,
+- **What Multi-Hop ISO GQL Exposes:** Correlating \`case_chain_id\` across \`-{2,4}->\` hops reveals that **21 of 26 chains (80.8%)** passing through \`SYN-PROV-${state}-012\` breach the 45-day federal limit! Coordinator \`012\` transmits packets via \`paper_fax\` (~11–13d lag, 24.3% drop-off) into English-only or commercial Eval Hubs, triggering **Hop 3 Re-Referral Bounces** (+24d penalty).
+- **OSEP Capacity Confirmation:** Across the 44-child regional cohort (26 breached vs 18 timely), system capacity delays outnumber family delays by **3.3:1** (\`20\` capacity vs \`6\` family delays).`,
       tool_calls_executed: [
         {
           tool_name: 'ISO GQL ReferralGraph -{2,4}->',
@@ -1805,10 +1992,10 @@ WHERE state_code = '${state}';`,
     reply_markdown: `Here is the **Counterfactual Paper-Fax & Age-Out Risk Summary** for **${c.case_id}** (${c.child_age_months} months old, GEOID \`"${c.child_home_tract_geoid}"\`):
 
 - **Status-Quo Paper-Fax Trajectory:** Sending this referral via \`paper_fax\` along the historical route reaches **${cf.total_expected_days} calendar days** (**+${cf.days_vs_45_limit} days over the 34 CFR § 303.310 federal limit**) with a **${cf.cumulative_dropoff_risk_pct}%** cumulative family drop-off risk.
-- **36-Month Aging-Out Consequence:** At **${c.child_age_months} months old**, this toddler has roughly **${rec.days_until_36m_age_out} days** left before aging out of IDEA Part C eligibility at 36 months. ${
+- **36-Month Aging-Out Check:** At **${c.child_age_months} months old**, this child has roughly **${rec.days_until_36m_age_out} days** left before aging out of IDEA Part C eligibility at 36 months. ${
       cf.triggers_age_out_before_ifsp
-        ? '**CRITICAL:** A status-quo paper-fax bounce chain causes this child to age out of Part C before receiving IFSP therapy!'
-        : 'Switching to the recommended electronic pathway preserves a wide safety margin ahead of the 36-month transition cliff.'
+        ? '**CRITICAL:** Status-quo delays (~' + cf.total_expected_days + 'd) exceed the 36-month cutoff unless routed electronically!'
+        : `Status-quo (~${cf.total_expected_days}d) does not exceed the ${rec.days_until_36m_age_out}-day 36m cutoff yet, but still breaches the 45-day federal IFSP mandate (+${cf.days_vs_45_limit}d late); Option A finishes in **${optA.total_expected_days}d**.`
     }
 - **Recommended Action:** Approve **Option A (${optA.total_expected_days} days)** via \`ehr_electronic_portal\`, ${
       c.written_eval_consent_obtained

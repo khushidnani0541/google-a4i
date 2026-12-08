@@ -16,6 +16,7 @@ import type {
   HomeLanguage,
   ManualWhatIfRequest,
   ManualWhatIfResponse,
+  ObservatoryDatasetResponse,
   PathwayRoute,
   RegionalFixConfig,
   RegionalFixSimulationResult,
@@ -24,6 +25,18 @@ import type {
   StateCode,
   TransmissionChannel,
 } from '../src/types/domain.ts';
+import {
+  geminiCaregiverNote,
+  geminiClarifyChat,
+  geminiEquityAuditSummary,
+  geminiGenerateSampleCase,
+  geminiParseRawIntake,
+  geminiRescueCase,
+  geminiRoutingInsight,
+  geminiSimulateCaseOverride,
+  geminiSimulateRegionalFixes,
+  isGeminiConfigured,
+} from './geminiCoordinator.ts';
 
 const APP = (process.env.ADK_AGENT_APP || 'copilot').trim();
 const BRIEF_APP = (process.env.ADK_BRIEF_APP || 'first_milestones').trim();
@@ -35,6 +48,8 @@ const baseUrl = () =>
     .replace(/\/+$/, '');
 
 export const isAdkAgentConfigured = (): boolean => baseUrl() !== '';
+export const isAiAgentAvailable = (): boolean =>
+  isAdkAgentConfigured() || isGeminiConfigured();
 
 export function adkAgentHost(): string | null {
   try {
@@ -266,22 +281,42 @@ function clampChannel(val: unknown, fallback: TransmissionChannel = 'paper_fax')
 
 // --- co-pilot chat ---------------------------------------------------------------------------------
 
-export async function adkClarifyChat(req: ChatClarifyRequest): Promise<ChatClarifyResponse | null> {
-  const recs = req.routing_summary?.recommended_paths?.slice(0, 3).map(pathLine).join('\n- ');
-  const prompt = [
-    caseLine(req.active_case),
-    toolArgsHint(req.active_case),
-    recs ? `Routes currently on screen:\n- ${recs}` : '',
-    req.routing_summary?.counterfactual_status_quo ? `Status-quo route: ${pathLine(req.routing_summary.counterfactual_status_quo)}` : '',
-    req.what_if_summary ? `What-if on screen: manual route ${pathLine(req.what_if_summary.manual_pathway)}; delta vs recommended ${req.what_if_summary.days_delta_vs_recommended} days.` : '',
-    req.inspected_historical_chain_id ? `Coordinator is inspecting historical chain ${req.inspected_historical_chain_id}.` : '',
-    `Coordinator question: ${req.message}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-  const run = await runAgent(prompt);
-  if (!run || !run.text) return null;
-  return { reply_markdown: run.text, tool_calls_executed: toBadges(run.calls), source: 'adk' };
+export async function adkClarifyChat(
+  req: ChatClarifyRequest,
+  providers: CareNode[] = [],
+  observatory?: ObservatoryDatasetResponse
+): Promise<ChatClarifyResponse | null> {
+  if (isAdkAgentConfigured()) {
+    const recs = req.routing_summary?.recommended_paths?.slice(0, 3).map(pathLine).join('\n- ');
+    const rosterLines = providers
+      .map(
+        (p) =>
+          `${p.provider_id} (${p.synthetic_organization_name.replace('[Synthetic] ', '')}): role=${p.node_role}, wait=${p.median_internal_wait_days}d, waitlist=${p.active_waitlist_count}/${p.monthly_slot_capacity}, langs=[${p.supported_languages.join(',')}], medicaid=${p.accepts_medicaid}, tele_eval=${p.tele_eval_capable}, dist=${p.distance_km.toFixed(1)}km`
+      )
+      .join('\n- ');
+    const prompt = [
+      caseLine(req.active_case),
+      toolArgsHint(req.active_case),
+      rosterLines ? `Live provider roster:\n- ${rosterLines}` : '',
+      recs ? `Routes currently on screen:\n- ${recs}` : '',
+      req.routing_summary?.counterfactual_status_quo ? `Status-quo route: ${pathLine(req.routing_summary.counterfactual_status_quo)}` : '',
+      req.what_if_summary ? `What-if on screen: manual route ${pathLine(req.what_if_summary.manual_pathway)}; delta vs recommended ${req.what_if_summary.days_delta_vs_recommended} days.` : '',
+      req.inspected_historical_chain_id ? `Coordinator is inspecting historical chain ${req.inspected_historical_chain_id}.` : '',
+      'INSTRUCTIONS: Answer the exact question directly using real queue/provider data. Decline unsafe requests to skip language/Medicaid rules, and politely refuse any off-topic question unrelated to early intervention or Mississippi First Steps.',
+      `Coordinator question: ${req.message}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const run = await runAgent(prompt);
+    if (run && run.text) {
+      return { reply_markdown: run.text, tool_calls_executed: toBadges(run.calls), source: 'adk' };
+    }
+  }
+
+  if (observatory) {
+    return geminiClarifyChat(req, providers, observatory);
+  }
+  return null;
 }
 
 // --- routing insight (bounce-hub warning + cross-check) --------------------------------------------
@@ -289,6 +324,7 @@ export async function adkClarifyChat(req: ChatClarifyRequest): Promise<ChatClari
 export interface RoutingInsight {
   hub_warning: string;
   route_summary: string;
+  source: 'adk' | 'gemini';
   tool_calls: AgentToolCallBadge[];
 }
 
@@ -300,30 +336,54 @@ export function insightKey(c: CanonicalIntakeCase): string {
   return [c.state_code, c.child_home_tract_geoid, c.primary_home_language, c.medicaid_required, c.coordinator_hub_id].join('|');
 }
 
-export function adkRoutingInsight(c: CanonicalIntakeCase): Promise<RoutingInsight | null> {
+export function adkRoutingInsight(
+  c: CanonicalIntakeCase,
+  providers: CareNode[] = [],
+  observatory?: ObservatoryDatasetResponse,
+  routingSummary?: { observedTotalDays: number; recommendedTotalDays: number; recommendedHubId: string }
+): Promise<RoutingInsight | null> {
   const key = insightKey(c);
   const hit = insightCache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return Promise.resolve(hit.value);
   const running = inflight.get(key);
   if (running) return running;
   const p = (async () => {
-    const prompt = [
-      caseLine(c),
-      toolArgsHint(c),
-      'Call analyze_state once. Then reply ONLY with a JSON object (no code fences) with exactly these string keys:',
-      '"hub_warning": 1-2 sentences naming the top bounce hub from the tool result, its own internal wait, how many chains breached through it, and why a flat waitlist sort misses it.',
-      '"route_summary": 1-2 sentences comparing the observed breached path total (days) with the recommended path total (days) and naming the recommended evaluation hub, using only tool numbers.',
-    ].join('\n');
-    const run = await runAgent(prompt);
-    const parsed = run ? parseJson<{ hub_warning?: string; route_summary?: string }>(run.text) : null;
-    if (!run || !parsed?.hub_warning || !parsed.route_summary) return null;
-    const value: RoutingInsight = {
-      hub_warning: parsed.hub_warning,
-      route_summary: parsed.route_summary,
-      tool_calls: toBadges(run.calls),
-    };
-    insightCache.set(key, { at: Date.now(), value });
-    return value;
+    if (isAdkAgentConfigured()) {
+      const prompt = [
+        caseLine(c),
+        toolArgsHint(c),
+        'Call analyze_state once. Then reply ONLY with a JSON object (no code fences) with exactly these string keys:',
+        '"hub_warning": 1-2 sentences naming the top bounce hub from the tool result, its own internal wait, how many chains breached through it, and why a flat waitlist sort misses it.',
+        '"route_summary": 1-2 sentences comparing the observed breached path total (days) with the recommended path total (days) and naming the recommended evaluation hub, using only tool numbers.',
+      ].join('\n');
+      const run = await runAgent(prompt);
+      const parsed = run ? parseJson<{ hub_warning?: string; route_summary?: string }>(run.text) : null;
+      if (run && parsed?.hub_warning && parsed.route_summary) {
+        const value: RoutingInsight = {
+          hub_warning: parsed.hub_warning,
+          route_summary: parsed.route_summary,
+          source: 'adk',
+          tool_calls: toBadges(run.calls),
+        };
+        insightCache.set(key, { at: Date.now(), value });
+        return value;
+      }
+    }
+
+    if (observatory) {
+      const gem = await geminiRoutingInsight(c, providers, observatory, routingSummary);
+      if (gem) {
+        const value: RoutingInsight = {
+          hub_warning: gem.hub_warning,
+          route_summary: gem.route_summary,
+          source: 'gemini',
+          tool_calls: gem.tool_calls,
+        };
+        insightCache.set(key, { at: Date.now(), value });
+        return value;
+      }
+    }
+    return null;
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);
   return p;
@@ -338,7 +398,10 @@ export async function adkParseRawIntake(
   providers: CareNode[],
   fallbackCase: CanonicalIntakeCase
 ): Promise<CanonicalIntakeCase | null> {
-  if (!isAdkAgentConfigured() || !rawText.trim()) return null;
+  if (!rawText.trim()) return null;
+  if (!isAdkAgentConfigured()) {
+    return geminiParseRawIntake(rawText, stateCode, coordinatorHubId, providers, fallbackCase);
+  }
   const clinics = providers
     .filter((p) => p.node_role === 'Screening_Pediatric_Clinic')
     .map((p) => `${p.provider_id} (${p.synthetic_organization_name})`)
@@ -375,7 +438,9 @@ export async function adkParseRawIntake(
 
   const run = await runAgent(prompt, 35_000);
   const parsed = run ? parseJson<Record<string, unknown>>(run.text) : null;
-  if (!parsed) return null;
+  if (!parsed) {
+    return geminiParseRawIntake(rawText, stateCode, coordinatorHubId, providers, fallbackCase);
+  }
 
   const ageRaw = Number(parsed.child_age_months);
   const age = Number.isFinite(ageRaw) ? Math.min(35, Math.max(0, Math.round(ageRaw))) : fallbackCase.child_age_months;
@@ -425,7 +490,9 @@ export async function adkGenerateSampleCase(
   providers: CareNode[],
   tractGeoids: string[]
 ): Promise<GeneratedSampleCaseResponse | null> {
-  if (!isAdkAgentConfigured()) return null;
+  if (!isAdkAgentConfigured()) {
+    return geminiGenerateSampleCase(stateCode, coordinatorHubId, providers, tractGeoids);
+  }
   const clinics = providers.filter((p) => p.node_role === 'Screening_Pediatric_Clinic');
   const hubs = providers.filter((p) => p.node_role === 'Part_C_Intake_Coordinator');
 
@@ -444,7 +511,9 @@ export async function adkGenerateSampleCase(
 
   const run = await runAgent(prompt, 45_000);
   const parsed = run ? parseJson<Record<string, unknown>>(run.text) : null;
-  if (!run || !parsed) return null;
+  if (!run || !parsed) {
+    return geminiGenerateSampleCase(stateCode, coordinatorHubId, providers, tractGeoids);
+  }
 
   generatedSeq += 1;
   const caseId = `MS1037-2026-${generatedSeq}`;
@@ -603,7 +672,9 @@ export async function adkRescueCase(
   providers: CareNode[],
   tractGeoid = '28011950100'
 ): Promise<RescueCaseResponse | null> {
-  if (!isAdkAgentConfigured()) return null;
+  if (!isAdkAgentConfigured()) {
+    return geminiRescueCase(item, providers);
+  }
   const evalHubs = providers.filter((p) => p.node_role === 'Multidisciplinary_Eval_Hub');
   const needsBilingual = item.primary_home_language !== 'English';
 
@@ -611,7 +682,7 @@ export async function adkRescueCase(
     `Mid-journey rescue request for active case ${item.case_id}: ${item.child_age_months}-month-old, primary home language ${item.primary_home_language}, Medicaid ${item.medicaid_required ? 'required' : 'not required'}, concern "${item.concern_domain}".`,
     `Child is currently stalled at ${item.current_custodian_id} (${item.current_custodian_name}) on Day ${item.days_elapsed} with projected Day ${item.projected_completion_day} breach.`,
     `Call recommend_pathway(state_code="${item.state_code}", tract_geoid="${tractGeoid}", needs_medicaid=${item.medicaid_required}, needs_bilingual=${needsBilingual}) once.`,
-    `Available evaluation centers: ${evalHubs.map((e) => `${e.provider_id}:${e.synthetic_organization_name} (wait=${e.median_internal_wait_days}d, bilingual=${e.bilingual_services_listed}, medicaid=${e.accepts_medicaid})`).join('; ')}.`,
+    `Available evaluation centers: ${evalHubs.map((e) => `${e.provider_id}:${e.synthetic_organization_name} (wait=${e.median_internal_wait_days}d, langs=[${e.supported_languages.join(',')}], tele_eval=${e.tele_eval_capable}, medicaid=${e.accepts_medicaid})`).join('; ')}.`,
     'Select the fastest compliant rescue evaluation center from the tool output and directory, and reply ONLY with a JSON object (no code fences):',
     '"new_custodian_id" (matching SYN-PROV-* eval hub ID), "new_custodian_name" (string),',
     '"new_projected_day" (integer <= 45 and >= days_elapsed + 4), "status_summary" (1 concise plain-English sentence explaining the digital re-route and days saved).',
@@ -619,7 +690,9 @@ export async function adkRescueCase(
 
   const run = await runAgent(prompt, 45_000);
   const parsed = run ? parseJson<Record<string, unknown>>(run.text) : null;
-  if (!run || !parsed) return null;
+  if (!run || !parsed) {
+    return geminiRescueCase(item, providers);
+  }
 
   const chosenHub =
     evalHubs.find((e) => e.provider_id === parsed.new_custodian_id) ??
@@ -664,8 +737,7 @@ const whatIfCache = new Map<string, { at: number; value: { summary: string; tool
 export async function adkSimulateCaseOverride(
   req: ManualWhatIfRequest,
   result: ManualWhatIfResponse
-): Promise<{ summary: string; source: 'adk'; tool_calls: AgentToolCallBadge[] } | null> {
-  if (!isAdkAgentConfigured()) return null;
+): Promise<{ summary: string; source: 'adk' | 'gemini'; tool_calls: AgentToolCallBadge[] } | null> {
   const key = [
     req.intake_case.state_code,
     req.intake_case.child_home_tract_geoid,
@@ -677,24 +749,32 @@ export async function adkSimulateCaseOverride(
   ].join('|');
   const hit = whatIfCache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) {
-    return { ...hit.value, source: 'adk' };
+    return { ...hit.value, source: isAdkAgentConfigured() ? 'adk' : 'gemini' };
   }
 
-  const prompt = [
-    caseLine(req.intake_case),
-    toolArgsHint(req.intake_case),
-    `Coordinator What-If selection: Stop 3 eval hub ${req.eval_hub_id}, therapy vendor ${req.therapy_vendor_id}, Step 1 via ${req.hop1_channel}, Step 2 via ${req.hop2_channel}, transport=${req.transport_accommodation}.`,
-    `Computed timeline: ${result.manual_pathway.total_expected_days} days (${result.manual_pathway.compliant_45d ? 'compliant <=45d' : 'OVER 45d'}), bounce=${result.predicted_bounce_triggered}.`,
-    'Call recommend_pathway once for this tract. Then reply ONLY with a JSON object (no code fences) with key "summary": 1-2 crisp sentences comparing this custom choice against live ReferralGraph compliant paths.',
-  ].join('\n');
+  if (isAdkAgentConfigured()) {
+    const prompt = [
+      caseLine(req.intake_case),
+      toolArgsHint(req.intake_case),
+      `Coordinator What-If selection: Stop 3 eval hub ${req.eval_hub_id}, therapy vendor ${req.therapy_vendor_id}, Step 1 via ${req.hop1_channel}, Step 2 via ${req.hop2_channel}, transport=${req.transport_accommodation}.`,
+      `Computed timeline: ${result.manual_pathway.total_expected_days} days (${result.manual_pathway.compliant_45d ? 'compliant <=45d' : 'OVER 45d'}), bounce=${result.predicted_bounce_triggered}.`,
+      'Call recommend_pathway once for this tract. Then reply ONLY with a JSON object (no code fences) with key "summary": 1-2 crisp sentences comparing this custom choice against live ReferralGraph compliant paths.',
+    ].join('\n');
 
-  const run = await runAgent(prompt, 40_000);
-  const parsed = run ? parseJson<{ summary?: string }>(run.text) : null;
-  if (!run || !parsed?.summary) return null;
+    const run = await runAgent(prompt, 40_000);
+    const parsed = run ? parseJson<{ summary?: string }>(run.text) : null;
+    if (run && parsed?.summary) {
+      const val = { summary: parsed.summary, tool_calls: toBadges(run.calls) };
+      whatIfCache.set(key, { at: Date.now(), value: val });
+      return { ...val, source: 'adk' };
+    }
+  }
 
-  const val = { summary: parsed.summary, tool_calls: toBadges(run.calls) };
-  whatIfCache.set(key, { at: Date.now(), value: val });
-  return { ...val, source: 'adk' };
+  const gem = await geminiSimulateCaseOverride(req, result);
+  if (gem) {
+    whatIfCache.set(key, { at: Date.now(), value: { summary: gem.summary, tool_calls: gem.tool_calls } });
+  }
+  return gem;
 }
 
 export async function adkSimulateRegionalFixes(payload: {
@@ -702,8 +782,7 @@ export async function adkSimulateRegionalFixes(payload: {
   coordinator_hub_id: string;
   fixes: RegionalFixConfig;
   result: RegionalFixSimulationResult;
-}): Promise<{ summary: string; source: 'adk'; tool_calls: AgentToolCallBadge[] } | null> {
-  if (!isAdkAgentConfigured()) return null;
+}): Promise<{ summary: string; source: 'adk' | 'gemini'; tool_calls: AgentToolCallBadge[] } | null> {
   const key = [
     'reg',
     payload.state_code,
@@ -714,32 +793,38 @@ export async function adkSimulateRegionalFixes(payload: {
   ].join('|');
   const hit = whatIfCache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) {
-    return { ...hit.value, source: 'adk' };
+    return { ...hit.value, source: isAdkAgentConfigured() ? 'adk' : 'gemini' };
   }
 
-  // Call the repo's `first_milestones` agent (which includes `simulate_hub_fix` / BigQuery query 3)
-  // and fall back cleanly to `copilot` if `first_milestones` is unavailable.
-  const prompt = [
-    `Simulate regional hub upgrades for state ${payload.state_code}, coordinator hub ${payload.coordinator_hub_id}.`,
-    `Toggles active: digitize_fax=${payload.fixes.upgrade_coordinator_fax_to_ehr}, bilingual_specialist=${payload.fixes.fund_bilingual_eval_specialist}, mobile_van=${payload.fixes.deploy_mobile_tele_eval_van}.`,
-    'Run simulate_hub_fix for MS and explain in 2 concise plain-English sentences how Scenario D ("send it right the first time") at SYN-PROV-MS-012 compares to partial fixes, using tool numbers only.',
-  ].join('\n');
+  if (isAdkAgentConfigured()) {
+    const prompt = [
+      `Simulate regional hub upgrades for state ${payload.state_code}, coordinator hub ${payload.coordinator_hub_id}.`,
+      `Toggles active: digitize_fax=${payload.fixes.upgrade_coordinator_fax_to_ehr}, bilingual_specialist=${payload.fixes.fund_bilingual_eval_specialist}, mobile_van=${payload.fixes.deploy_mobile_tele_eval_van}.`,
+      'Run simulate_hub_fix for MS and explain in 2 concise plain-English sentences how Scenario D ("send it right the first time") at SYN-PROV-MS-012 compares to partial fixes, using tool numbers only.',
+    ].join('\n');
 
-  const run = (await runAgent(prompt, 55_000, BRIEF_APP)) ?? (await runAgent(prompt, 45_000, APP));
-  if (!run) return null;
+    const run = (await runAgent(prompt, 55_000, BRIEF_APP)) ?? (await runAgent(prompt, 45_000, APP));
+    if (run) {
+      const simTool = run.calls.find((c) => c.name === 'simulate_hub_fix');
+      const toolSummary = simTool?.response?.summary_line ? String(simTool.response.summary_line) : '';
+      const briefParsed = parseJson<{ assumptions?: string; bounce_hub?: { why_flat_sort_missed_it?: string } }>(run.text);
+      const summary =
+        toolSummary ||
+        briefParsed?.bounce_hub?.why_flat_sort_missed_it ||
+        (run.text && !run.text.trim().startsWith('{') ? run.text.trim() : '') ||
+        `ADK counterfactual model evaluated regional upgrades (${payload.result.before_timely_ifsp_pct}% -> ${payload.result.after_timely_ifsp_pct}% on-time).`;
 
-  const simTool = run.calls.find((c) => c.name === 'simulate_hub_fix');
-  const toolSummary = simTool?.response?.summary_line ? String(simTool.response.summary_line) : '';
-  const briefParsed = parseJson<{ assumptions?: string; bounce_hub?: { why_flat_sort_missed_it?: string } }>(run.text);
-  const summary =
-    toolSummary ||
-    briefParsed?.bounce_hub?.why_flat_sort_missed_it ||
-    (run.text && !run.text.trim().startsWith('{') ? run.text.trim() : '') ||
-    `ADK counterfactual model evaluated regional upgrades (${payload.result.before_timely_ifsp_pct}% -> ${payload.result.after_timely_ifsp_pct}% on-time).`;
+      const val = { summary, tool_calls: toBadges(run.calls) };
+      whatIfCache.set(key, { at: Date.now(), value: val });
+      return { ...val, source: 'adk' };
+    }
+  }
 
-  const val = { summary, tool_calls: toBadges(run.calls) };
-  whatIfCache.set(key, { at: Date.now(), value: val });
-  return { ...val, source: 'adk' };
+  const gem = await geminiSimulateRegionalFixes(payload);
+  if (gem) {
+    whatIfCache.set(key, { at: Date.now(), value: { summary: gem.summary, tool_calls: gem.tool_calls } });
+  }
+  return gem;
 }
 
 // --- bilingual caregiver note for the approved route -----------------------------------------------
@@ -749,60 +834,71 @@ export async function adkCaregiverNote(
   path: PathwayRoute,
   dueDate: string
 ): Promise<CaregiverBilingualNote | null> {
-  const prompt = [
-    caseLine(c),
-    `Approved route: ${pathLine(path)}. Federal 45-day deadline: ${dueDate}.${path.transport_action_required ? ' The family needs transport help (Medicaid NEMT or a mobile/tele-evaluation).' : ''}`,
-    'Do NOT call any tools. Write a plain-language note for the child\'s caregiver (about 6th-grade reading level, no jargon, no diagnosis, no blame), in English and in Spanish, using only the facts above.',
-    'Reply ONLY with a JSON object (no code fences) with exactly these keys: "english_title" (string), "english_steps" (array of 3 short strings), "english_reassurance" (string), "spanish_title" (string), "spanish_steps" (array of 3 short strings), "spanish_reassurance" (string).',
-  ].join('\n');
-  const run = await runAgent(prompt, 45_000);
-  const n = run ? parseJson<Partial<CaregiverBilingualNote>>(run.text) : null;
-  const okSteps = (s: unknown): s is string[] => Array.isArray(s) && s.length > 0 && s.every((x) => typeof x === 'string');
-  if (
-    !n ||
-    !n.english_title ||
-    !n.spanish_title ||
-    !okSteps(n.english_steps) ||
-    !okSteps(n.spanish_steps) ||
-    !n.english_reassurance ||
-    !n.spanish_reassurance
-  ) {
-    return null;
+  if (isAdkAgentConfigured()) {
+    const prompt = [
+      caseLine(c),
+      `Approved route: ${pathLine(path)}. Federal 45-day deadline: ${dueDate}.${path.transport_action_required ? ' The family needs transport help (Medicaid NEMT or a mobile/tele-evaluation).' : ''}`,
+      'Do NOT call any tools. Write a plain-language note for the child\'s caregiver (about 6th-grade reading level, no jargon, no diagnosis, no blame), in English and in Spanish, using only the facts above.',
+      'Reply ONLY with a JSON object (no code fences) with exactly these keys: "english_title" (string), "english_steps" (array of 3 short strings), "english_reassurance" (string), "spanish_title" (string), "spanish_steps" (array of 3 short strings), "spanish_reassurance" (string).',
+    ].join('\n');
+    const run = await runAgent(prompt, 45_000);
+    const n = run ? parseJson<Partial<CaregiverBilingualNote>>(run.text) : null;
+    const okSteps = (s: unknown): s is string[] => Array.isArray(s) && s.length > 0 && s.every((x) => typeof x === 'string');
+    if (
+      n &&
+      n.english_title &&
+      n.spanish_title &&
+      okSteps(n.english_steps) &&
+      okSteps(n.spanish_steps) &&
+      n.english_reassurance &&
+      n.spanish_reassurance
+    ) {
+      return n as CaregiverBilingualNote;
+    }
   }
-  return n as CaregiverBilingualNote;
+  return geminiCaregiverNote(c, path, dueDate);
 }
 
 // --- Tab 5 post-output equity & bounce audit -------------------------------------------------------
 
 const auditCache = new Map<string, { at: number; value: AgentObservatoryAuditResponse }>();
 
-export async function adkEquityAuditSummary(stateCode: StateCode): Promise<AgentObservatoryAuditResponse> {
-  if (!isAdkAgentConfigured()) {
-    return { status: 'unavailable', source: 'adk' };
-  }
+export async function adkEquityAuditSummary(
+  stateCode: StateCode,
+  observatory?: ObservatoryDatasetResponse
+): Promise<AgentObservatoryAuditResponse> {
   const hit = auditCache.get(stateCode);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
 
-  const prompt = [
-    `Call find_bounce_hubs(state_code="${stateCode}") and equity_audit(state_code="${stateCode}").`,
-    'Reply ONLY with a JSON object (no code fences) with exact keys:',
-    '"bounce_hub_summary": 1-2 sentences summarizing the top bounce hub vs flat waitlist sorting using tool numbers,',
-    '"audit_summary": 1-2 sentences summarizing post-routing equity findings (poverty %, breached vs on-time rates, and high no-vehicle tracts) using tool numbers.',
-  ].join('\n');
+  if (isAdkAgentConfigured()) {
+    const prompt = [
+      `Call find_bounce_hubs(state_code="${stateCode}") and equity_audit(state_code="${stateCode}").`,
+      'Reply ONLY with a JSON object (no code fences) with exact keys:',
+      '"bounce_hub_summary": 1-2 sentences summarizing the top bounce hub vs flat waitlist sorting using tool numbers,',
+      '"audit_summary": 1-2 sentences summarizing post-routing equity findings (poverty %, breached vs on-time rates, and high no-vehicle tracts) using tool numbers.',
+    ].join('\n');
 
-  const run = await runAgent(prompt, 45_000);
-  const parsed = run ? parseJson<{ bounce_hub_summary?: string; audit_summary?: string }>(run.text) : null;
-  if (!run || !parsed?.audit_summary || !parsed?.bounce_hub_summary) {
-    return { status: 'unavailable', source: 'adk' };
+    const run = await runAgent(prompt, 45_000);
+    const parsed = run ? parseJson<{ bounce_hub_summary?: string; audit_summary?: string }>(run.text) : null;
+    if (run && parsed?.audit_summary && parsed?.bounce_hub_summary) {
+      const value: AgentObservatoryAuditResponse = {
+        status: 'ready',
+        source: 'adk',
+        bounce_hub_summary: parsed.bounce_hub_summary,
+        audit_summary: parsed.audit_summary,
+        tool_calls: toBadges(run.calls),
+      };
+      auditCache.set(stateCode, { at: Date.now(), value });
+      return value;
+    }
   }
 
-  const value: AgentObservatoryAuditResponse = {
-    status: 'ready',
-    source: 'adk',
-    bounce_hub_summary: parsed.bounce_hub_summary,
-    audit_summary: parsed.audit_summary,
-    tool_calls: toBadges(run.calls),
-  };
-  auditCache.set(stateCode, { at: Date.now(), value });
-  return value;
+  if (observatory) {
+    const gem = await geminiEquityAuditSummary(stateCode, observatory);
+    if (gem) {
+      auditCache.set(stateCode, { at: Date.now(), value: gem });
+      return gem;
+    }
+  }
+  return { status: 'unavailable', source: 'adk' };
 }

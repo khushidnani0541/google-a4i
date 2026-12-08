@@ -672,7 +672,7 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
       monthly_slot_capacity: 75,
       accepts_medicaid: true,
       bilingual_services_listed: true,
-      supported_languages: ['English', 'Spanish', 'Vietnamese'],
+      supported_languages: ['English', 'Spanish'],
       part_c_vendor_enrolled: true,
       tele_eval_capable: true,
       contact_title: 'District Part C Service Coordinator',
@@ -712,7 +712,7 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
       monthly_slot_capacity: 52,
       accepts_medicaid: true,
       bilingual_services_listed: true,
-      supported_languages: ['English', 'Spanish', 'Vietnamese'],
+      supported_languages: ['English', 'Spanish'],
       part_c_vendor_enrolled: true,
       tele_eval_capable: true,
       contact_title: 'Bilingual Multidisciplinary Triage Lead',
@@ -772,7 +772,7 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
       monthly_slot_capacity: 60,
       accepts_medicaid: true,
       bilingual_services_listed: true,
-      supported_languages: ['English', 'Spanish', 'Vietnamese', 'Cantonese'],
+      supported_languages: ['English', 'Spanish'],
       part_c_vendor_enrolled: true,
       tele_eval_capable: true,
       contact_title: 'IFSP Therapy Placement Lead',
@@ -826,7 +826,7 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
         provider_id: 'SYN-PROV-MS-105',
         state_code: 'MS',
         synthetic_organization_name:
-          '[Synthetic] Capitol Metro Multilingual & Autism Eval Center',
+          '[Synthetic] Capitol Metro Bilingual & Autism Eval Center',
         node_role: 'Multidisciplinary_Eval_Hub',
         county_fips: '28049',
         provider_lat: 32.322,
@@ -836,16 +836,10 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
         monthly_slot_capacity: 48,
         accepts_medicaid: true,
         bilingual_services_listed: true,
-        supported_languages: [
-          'English',
-          'Spanish',
-          'Vietnamese',
-          'Cantonese',
-          'Arabic',
-        ],
+        supported_languages: ['English', 'Spanish'],
         part_c_vendor_enrolled: true,
         tele_eval_capable: true,
-        contact_title: 'Metro Autism & Multilingual Diagnostics Lead',
+        contact_title: 'Metro Autism & Bilingual Diagnostics Lead',
         distance_km: 2.9,
       },
       {
@@ -862,7 +856,7 @@ export function getProvidersForState(stateCode: StateCode): CareNode[] {
         monthly_slot_capacity: 55,
         accepts_medicaid: true,
         bilingual_services_listed: true,
-        supported_languages: ['English', 'Spanish', 'Vietnamese', 'Arabic'],
+        supported_languages: ['English', 'Spanish'],
         part_c_vendor_enrolled: true,
         tele_eval_capable: true,
         contact_title: 'Metro IFSP Home-Visiting Coordinator',
@@ -882,22 +876,22 @@ export function getAgencyPerformanceForState(stateCode: StateCode): IdeaPartCAge
       state_code: stateCode,
       synthetic_agency_name: `[Synthetic] ${meta.state_name} Region 1 Part C Lead District`,
       coordinator_provider_id: `SYN-PROV-${stateCode}-012`,
-      timely_45d_ifsp_pct: Math.max(38.0, Number((meta.timely_ifsp_pct - 11.4).toFixed(1))),
-      total_referrals_cohort: 44,
-      breached_over_45d_count: 26,
-      ifsp_delayed_capacity_count: 20, // ~3.3:1 capacity vs family delay ratio
-      ifsp_delayed_family_count: 6,
+      timely_45d_ifsp_pct: 19.2,
+      total_referrals_cohort: 26,
+      breached_over_45d_count: 21,
+      ifsp_delayed_capacity_count: 16, // 3.2:1 capacity vs family delay ratio
+      ifsp_delayed_family_count: 5,
     },
     {
       agency_id: `SYN-PARTC-${stateCode}-A02`,
       state_code: stateCode,
       synthetic_agency_name: `[Synthetic] ${meta.state_name} Region 2 Metro Part C District`,
       coordinator_provider_id: `SYN-PROV-${stateCode}-014`,
-      timely_45d_ifsp_pct: Math.min(89.5, Number((meta.timely_ifsp_pct + 14.2).toFixed(1))),
-      total_referrals_cohort: 38,
-      breached_over_45d_count: 9,
-      ifsp_delayed_capacity_count: 7,
-      ifsp_delayed_family_count: 2,
+      timely_45d_ifsp_pct: 72.2,
+      total_referrals_cohort: 18,
+      breached_over_45d_count: 5,
+      ifsp_delayed_capacity_count: 4,
+      ifsp_delayed_family_count: 1,
     },
   ];
 }
@@ -909,7 +903,7 @@ export const SAMPLE_FORM_PRESETS: SampleFormPreset[] = [
     short_tag: 'Delta 32m Hero Case',
     state_code: 'MS',
     coordinator_hub_id: 'SYN-PROV-MS-012',
-    highlight_callout: 'Bolivar County Tract "28011950100" · Expressive Speech · 32m age-out warning + zero-vehicle NEMT guardrail',
+    highlight_callout: 'Bolivar County Tract "28011950100" · Expressive Speech · 32m (~122d until 36m cutoff) + zero-vehicle NEMT guardrail',
     intake_case: {
       case_id: 'MS1037-2026-001',
       state_code: 'MS',
@@ -927,6 +921,7 @@ export const SAMPLE_FORM_PRESETS: SampleFormPreset[] = [
       qualifying_medical_fast_track: false,
       referral_received_date: '2026-12-08',
       raw_referral_form_text: `MISSISSIPPI STATE DEPARTMENT OF HEALTH — FIRST STEPS EARLY INTERVENTION
+[SYNTHETIC DEMO PACKET — NOT AN ACTUAL MSDH SUBMISSION]
 OFFICIAL PEDIATRIC REFERRAL FORM (MSDH FORM 1037 — REV. 2026)
 --------------------------------------------------------------------------------
 SECTION A — REFERRAL SOURCE & TRANSMISSION

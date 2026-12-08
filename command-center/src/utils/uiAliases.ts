@@ -34,7 +34,7 @@ const PROVIDER_SHORT_ALIASES: Record<string, string> = {
   'SYN-PROV-MS-102': 'Yazoo Bilingual Eval Center',
   'SYN-PROV-MS-103': 'Bolivar Mobile & Speech Center',
   'SYN-PROV-MS-104': 'Pine Belt Private Clinic',
-  'SYN-PROV-MS-105': 'Capitol Multilingual Eval Center',
+  'SYN-PROV-MS-105': 'Capitol Bilingual Eval Center',
   'SYN-PROV-MS-201': 'First Steps Speech & Motor Therapy',
   'SYN-PROV-MS-202': 'Delta Home-Visit Therapy Team',
   'SYN-PROV-MS-203': 'Capitol Early Autism & Therapy',

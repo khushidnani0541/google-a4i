@@ -247,6 +247,7 @@ export default function App() {
 
   useEffect(() => {
     let mounted = true;
+    setRoutingData(computeRoutingRecommendations(activeCase, liveProviders));
     fetchRoutingRecommendations(activeCase, liveProviders)
       .then((res) => {
         if (mounted) setRoutingData(res);
